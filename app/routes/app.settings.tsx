@@ -1,0 +1,794 @@
+import { useEffect, useState } from "react";
+import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
+import { useFetcher, useLoaderData, useLocation, useNavigation, useRevalidator, useSearchParams } from "react-router";
+import { SettingsPanelSkeleton } from "../components/skeletons";
+import { boundary } from "@shopify/shopify-app-react-router/server";
+import { SaveBar, useAppBridge } from "@shopify/app-bridge-react";
+import { authenticate } from "../shopify.server";
+import {
+  clearImports,
+  deleteBlocklistRule,
+  getImportStats,
+  importFile,
+  saveBlocklistRule,
+  deleteMapping,
+  deleteRule,
+  getFeedStatus,
+  resetProductChanges,
+  saveFeedSettings,
+  saveMapping,
+  saveRule,
+  setFeedPaused,
+  setRuleEnabled,
+  setRulesEnabled,
+  startSync,
+  stopSync,
+} from "../lib/feed.server";
+import {
+  fetchAccountShop,
+  fetchBlocklistSources,
+  fetchMetafieldSources,
+  fetchShopDescription,
+  fetchShopInfo,
+  type MetafieldSource,
+} from "../lib/products.server";
+import type { FeedSettings } from "../lib/feed/settings";
+import { ITEM_ID_FORMATS } from "../lib/feed/integrations";
+import { timeAgo } from "../lib/format";
+import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
+import { useSyncPolling } from "../components/sync";
+import { StatCard, StatGrid, type Tone } from "../components/ui";
+import {
+  AccountSettings,
+  AiOptimization,
+  BillingSettings,
+  BlocklistSettings,
+  CurrencySettings,
+  ImportExport,
+  LanguageSettings,
+  LocalInventorySettings,
+  type BlocklistSources,
+  FeedActions,
+  FeedRules,
+  FlowSettings,
+  HeadlessSettings,
+  MetafieldMappings,
+  ReviewsSettings,
+  FeedSettingsForm,
+  MarketsSettings,
+  SettingsNav,
+  ShippingSettings,
+  SyncSettings,
+} from "../features/settings";
+
+type Tab = "feed" | "account" | "customization" | "integration" | "power";
+type Page = "configuration" | "actions" | "shipping" | "markets" | "sync";
+type CustomPage = "ai" | "rules" | "metafields";
+
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "account", label: "Account", icon: "person" },
+  { id: "feed", label: "Feed settings", icon: "file" },
+  { id: "customization", label: "Product customization", icon: "product" },
+  { id: "integration", label: "Integration", icon: "apps" },
+  { id: "power", label: "Power tools", icon: "wrench" },
+];
+
+type AccountPage = "account" | "billing";
+const ACCOUNT_PAGES: { id: AccountPage; label: string; icon: string; tone: Tone; fields: (keyof FeedSettings)[] }[] = [
+  { id: "account", label: "Account", icon: "person", tone: "info", fields: [] },
+  { id: "billing", label: "Billing & plan", icon: "credit-card", tone: "success", fields: [] },
+];
+const isAccountPage = (v: string | null): v is AccountPage => ACCOUNT_PAGES.some((p) => p.id === v);
+
+type PowerPage = "blocklist" | "import" | "currency" | "languages" | "local";
+const POWER_PAGES: { id: PowerPage; label: string; icon: string; tone: Tone; fields: (keyof FeedSettings)[] }[] = [
+  { id: "blocklist", label: "Blocklist", icon: "disabled", tone: "critical", fields: [] },
+  { id: "import", label: "Import / export", icon: "import", tone: "success", fields: [] },
+  { id: "currency", label: "Multi-currency", icon: "money", tone: "success", fields: [] },
+  { id: "languages", label: "Multi-language", icon: "language", tone: "info", fields: [] },
+  { id: "local", label: "Local inventory", icon: "location", tone: "magic", fields: [] },
+];
+const POWER_KEYS: Partial<Record<PowerPage, (keyof FeedSettings["power"])[]>> = {
+  currency: ["currency"],
+  languages: ["multiLanguage", "languages"],
+  local: ["localInventory"],
+};
+
+type IntegrationPage = "headless" | "reviews" | "flow";
+const INTEGRATION_PAGES: { id: IntegrationPage; label: string; icon: string; tone: Tone; fields: (keyof FeedSettings)[] }[] = [
+  { id: "headless", label: "Headless store", icon: "globe", tone: "info", fields: [] },
+  { id: "reviews", label: "Product reviews", icon: "star", tone: "warning", fields: [] },
+  { id: "flow", label: "Shopify Flow", icon: "automation", tone: "success", fields: [] },
+];
+/** Which integration page edited which part of `integrations` (for the unsaved dot). */
+const INTEGRATION_KEYS: Record<IntegrationPage, (keyof FeedSettings["integrations"])[]> = {
+  headless: ["headlessUrl", "headlessPath"],
+  reviews: ["reviewsApp", "itemId", "groupId"],
+  flow: ["flowEnabled"],
+};
+
+const CUSTOM_PAGES: { id: CustomPage; label: string; icon: string; tone: Tone; fields: (keyof FeedSettings)[] }[] = [
+  { id: "ai", label: "AI optimization", icon: "wand", tone: "magic", fields: ["ai"] },
+  { id: "rules", label: "Feed rules", icon: "code", tone: "info", fields: [] },
+  { id: "metafields", label: "Metafields & metaobjects", icon: "database", tone: "success", fields: [] },
+];
+
+const METAOBJECT_SCOPES = ["read_metaobjects", "read_metaobject_definitions"];
+
+const PAGES: { id: Page; label: string; icon: string; tone: Tone; fields: (keyof FeedSettings)[] }[] = [
+  {
+    id: "configuration",
+    label: "Feed configuration",
+    icon: "settings",
+    tone: "info",
+    fields: [
+      "targetCountries",
+      "feedLabels",
+      "language",
+      "utm",
+      "imagePosition",
+      "titleSource",
+      "variantInTitle",
+      "descriptionSource",
+      "newProducts",
+      "checkoutLink",
+    ],
+  },
+  { id: "actions", label: "Feed actions", icon: "bolt", tone: "warning", fields: [] },
+  { id: "shipping", label: "Shipping", icon: "delivery", tone: "magic", fields: ["handlingDays"] },
+  { id: "markets", label: "Shopify Markets", icon: "globe", tone: "info", fields: [] },
+  { id: "sync", label: "Sync settings", icon: "refresh", tone: "success", fields: ["refresh"] },
+];
+
+const SAVE_BAR_ID = "feed-settings-save-bar";
+
+const REFRESH_LABEL: Record<FeedSettings["refresh"], string> = {
+  on_change: "Instant",
+  hourly: "Hourly",
+  daily: "Daily",
+};
+
+const isPage = (v: string | null): v is Page => PAGES.some((p) => p.id === v);
+const isCustomPage = (v: string | null): v is CustomPage => CUSTOM_PAGES.some((p) => p.id === v);
+const isIntegrationPage = (v: string | null): v is IntegrationPage => INTEGRATION_PAGES.some((p) => p.id === v);
+const isPowerPage = (v: string | null): v is PowerPage => POWER_PAGES.some((p) => p.id === v);
+const tabOf = (v: string | null): Tab =>
+  v === "account" || v === "customization" || v === "integration" || v === "power" ? v : "feed";
+
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const { session, admin, scopes } = await authenticate.admin(request);
+  const url = new URL(request.url);
+  const status = await getFeedStatus(session.shop);
+  // Optional metaobject access is only checked where it is used.
+  const metaobjectsAllowed =
+    url.searchParams.get("tab") === "customization"
+      ? await scopes
+          .query()
+          .then((s) => METAOBJECT_SCOPES.every((x) => s.granted.includes(x)))
+          .catch(() => false)
+      : false;
+  const tabParam = url.searchParams.get("tab");
+  const pageParam = url.searchParams.get("page");
+  // Store currency is only shown on Markets and Multi-currency; skip the API call elsewhere.
+  const currency =
+    pageParam === "markets" || (tabParam === "power" && pageParam === "currency")
+      ? await fetchShopInfo(admin)
+          .then((i) => i.currency)
+          .catch(() => null)
+      : null;
+
+  return {
+    settings: status.settings,
+    syncing: status.syncing,
+    syncProgress: status.syncProgress,
+    syncStopped: status.syncStopped,
+    syncError: status.syncError,
+    lastSynced: timeAgo(status.lastGeneratedAt),
+    excludedCount: status.excludedCount,
+    rulesCount: status.rulesCount,
+    rules: status.rules,
+    imports: tabParam === "power" && pageParam === "import" ? await getImportStats(session.shop) : null,
+    accountShop: tabParam === "account" ? await fetchAccountShop(admin).catch(() => null) : null,
+    metaobjectsAllowed,
+    currency,
+    feedUrl: `${url.origin}/feeds/${status.feed.token}.xml`,
+  };
+};
+
+const MESSAGES = {
+  save: "Settings saved. Updating your feed",
+  sync: "Syncing with Shopify",
+  pause: "Feed paused",
+  resume: "Feed resumed. Updating it now",
+  reset: "Product changes reset. Updating your feed",
+  rule_save: "Rule saved. Updating your feed",
+  rule_delete: "Rule deleted. Updating your feed",
+  rule_toggle: "Rule updated. Updating your feed",
+  rules_toggle: "Feed rules updated. Updating your feed",
+  mapping_save: "Metafield saved. Updating your feed",
+  mapping_delete: "Metafield removed. Updating your feed",
+  blocklist_save: "Blocklist rule saved. Updating your feed",
+  blocklist_delete: "Blocklist rule deleted. Updating your feed",
+  imports_clear: "Imported values removed. Updating your feed",
+} as const;
+
+type ActionResult = {
+  ok: boolean;
+  message?: string;
+  sources?: MetafieldSource[];
+  description?: string;
+  blocklistSources?: BlocklistSources;
+};
+
+export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
+  const { session, admin, scopes } = await authenticate.admin(request);
+  const form = await request.formData();
+  const intent = String(form.get("intent"));
+  const json = () => JSON.parse(String(form.get("data") ?? "null")) as unknown;
+  const id = String(form.get("id") ?? "");
+  try {
+    if (intent === "metafield_sources") {
+      const granted = await scopes.query().then((s) => s.granted).catch(() => [] as string[]);
+      const sources = await fetchMetafieldSources(admin, METAOBJECT_SCOPES.every((x) => granted.includes(x)));
+      return { ok: true, sources, message: `${sources.length} metafields found` };
+    }
+    if (intent === "blocklist_sources") {
+      return { ok: true, blocklistSources: await fetchBlocklistSources(admin) };
+    }
+    if (intent === "import") {
+      const file = form.get("file");
+      if (!(file instanceof File)) return { ok: false, message: "Choose a CSV or TSV file" };
+      if (file.size > 15 * 1024 * 1024) return { ok: false, message: "Files up to 15 MB" };
+      const result = await importFile(session.shop, file.name, await file.text());
+      if (!result.ok) return result;
+      const skipped = result.ignored.length ? ` Skipped columns: ${result.ignored.slice(0, 3).join(", ")}.` : "";
+      return {
+        ok: true,
+        message: result.rows ? `${result.rows.toLocaleString()} products updated.${skipped}` : `No changes found in the file.${skipped}`,
+      };
+    }
+    if (intent === "shop_description") {
+      const { description } = await fetchShopDescription(admin);
+      return description
+        ? { ok: true, description }
+        : { ok: false, message: "Your store has no description yet. Add one in Online Store > Preferences." };
+    }
+    if (intent === "rule_save" || intent === "mapping_save") {
+      const result = intent === "rule_save" ? await saveRule(session.shop, json()) : await saveMapping(session.shop, json());
+      if (!result.ok) return result;
+    } else if (intent === "rule_delete") {
+      await deleteRule(session.shop, id);
+    } else if (intent === "rule_toggle") {
+      await setRuleEnabled(session.shop, id, form.get("enabled") === "true");
+    } else if (intent === "rules_toggle") {
+      await setRulesEnabled(session.shop, form.get("enabled") === "true");
+    } else if (intent === "mapping_delete") {
+      await deleteMapping(session.shop, id);
+    } else if (intent === "blocklist_save") {
+      const result = await saveBlocklistRule(session.shop, json());
+      if (!result.ok) return result;
+    } else if (intent === "blocklist_delete") {
+      await deleteBlocklistRule(session.shop, id);
+    } else if (intent === "imports_clear") {
+      await clearImports(session.shop);
+    } else if (intent === "save") {
+      await saveFeedSettings(session.shop, JSON.parse(String(form.get("settings") ?? "{}")));
+    } else if (intent === "stop_sync") {
+      await stopSync(session.shop); // no toast here: the polling toast says "Sync stopped"
+    } else if (intent === "sync") {
+      startSync(session.shop); // background; the page polls
+    } else if (intent === "pause" || intent === "resume") {
+      await setFeedPaused(session.shop, intent === "pause");
+    } else if (intent === "reset") {
+      await resetProductChanges(session.shop);
+    } else {
+      return { ok: false, message: "Unknown action" };
+    }
+  } catch {
+    return { ok: false, message: "Something went wrong. Try again." };
+  }
+  return { ok: true, message: MESSAGES[intent as keyof typeof MESSAGES] };
+};
+
+/** Fields edited through the save bar (pause, rules switch and mappings have their own actions). */
+function editable(s: FeedSettings): FeedSettings {
+  return { ...s, optOutSince: undefined, paused: false, rulesEnabled: true, mappings: [], blocklist: [] };
+}
+
+export default function SettingsPage() {
+  const d = useLoaderData<typeof loader>();
+  const fetcher = useFetcher<typeof action>();
+  const shopify = useAppBridge();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigation = useNavigation();
+  // Switch tab/page right away while the loader runs; the form works from the local draft.
+  const pending =
+    navigation.state === "loading" && navigation.location.pathname === location.pathname
+      ? new URLSearchParams(navigation.location.search)
+      : null;
+  const params = pending ?? searchParams;
+  const tab = tabOf(params.get("tab"));
+  const pageParam = params.get("page");
+  const page: Page = isPage(pageParam) ? pageParam : "configuration";
+  const customPage: CustomPage = isCustomPage(pageParam) ? pageParam : "ai";
+  const integrationPage: IntegrationPage = isIntegrationPage(pageParam) ? pageParam : "headless";
+  const powerPage: PowerPage = isPowerPage(pageParam) ? pageParam : "blocklist";
+  const accountPage: AccountPage = isAccountPage(pageParam) ? pageParam : "account";
+  // Markets needs the store currency from Shopify (a slower call), so it waits behind a skeleton.
+  const marketsLoading = !!pending && page === "markets";
+  useSyncPolling(d.syncing, d.syncError, d.syncStopped);
+
+  const saved = editable(d.settings);
+  const [draft, setDraft] = useState<FeedSettings>(saved);
+  const savedKey = JSON.stringify(saved);
+  // New loader data (after a save) becomes the baseline. Adjusted during render, not in an effect.
+  const [baseKey, setBaseKey] = useState(savedKey);
+  if (baseKey !== savedKey) {
+    setBaseKey(savedKey);
+    setDraft(saved);
+  }
+
+  const dirty = JSON.stringify(draft) !== savedKey;
+  const changed = (fields: (keyof FeedSettings)[]) => fields.some((f) => JSON.stringify(draft[f]) !== JSON.stringify(saved[f]));
+  const edited = new Set<string>([...PAGES, ...CUSTOM_PAGES].filter((p) => changed(p.fields)).map((p) => p.id));
+  for (const page of POWER_PAGES) {
+    if ((POWER_KEYS[page.id] ?? []).some((k) => JSON.stringify(draft.power[k]) !== JSON.stringify(saved.power[k]))) edited.add(page.id);
+  }
+  for (const page of INTEGRATION_PAGES) {
+    if (INTEGRATION_KEYS[page.id].some((k) => draft.integrations[k] !== saved.integrations[k])) edited.add(page.id);
+  }
+  const intent = fetcher.state !== "idle" ? String(fetcher.formData?.get("intent")) : null;
+  const saving = intent === "save";
+
+  useEffect(() => {
+    if (fetcher.state === "idle" && fetcher.data?.message) {
+      shopify.toast.show(fetcher.data.message, { isError: !fetcher.data.ok });
+    }
+  }, [fetcher.state, fetcher.data, shopify]);
+
+  // Lookups (metafield list, store description) use their own fetcher so they never block saves.
+  const lookup = useFetcher<typeof action>();
+  const lookupIntent = lookup.state !== "idle" ? String(lookup.formData?.get("intent")) : null;
+  const [sources, setSources] = useState<MetafieldSource[] | null>(null);
+  const [blockSources, setBlockSources] = useState<BlocklistSources | null>(null);
+  const [lookupSeen, setLookupSeen] = useState<ActionResult | undefined>(undefined);
+  if (lookup.state === "idle" && lookup.data && lookup.data !== lookupSeen) {
+    setLookupSeen(lookup.data);
+    if (lookup.data.sources) setSources(lookup.data.sources);
+    if (lookup.data.blocklistSources) setBlockSources(lookup.data.blocklistSources);
+    if (lookup.data.description !== undefined) setDraft((cur) => ({ ...cur, ai: { ...cur.ai, shopSummary: lookup.data!.description! } }));
+  }
+  useEffect(() => {
+    if (lookup.state === "idle" && lookup.data?.message) {
+      shopify.toast.show(lookup.data.message, { isError: !lookup.data.ok });
+    }
+  }, [lookup.state, lookup.data, shopify]);
+
+  const revalidator = useRevalidator();
+  const [exporting, setExporting] = useState(false);
+  // App Bridge adds the session token to same-origin fetches, so the CSV route is authenticated.
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const res = await fetch("/app/export");
+      if (!res.ok) throw new Error(String(res.status));
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "feedsync-products.csv";
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+      shopify.toast.show("Export downloaded");
+      revalidator.revalidate();
+    } catch {
+      shopify.toast.show("Couldn't export. Try again.", { isError: true });
+    } finally {
+      setExporting(false);
+    }
+  };
+  const importCsv = (file: File) => {
+    const form = new FormData();
+    form.set("intent", "import");
+    form.set("file", file);
+    fetcher.submit(form, { method: "post", encType: "multipart/form-data" });
+  };
+  const allowMetaobjects = async () => {
+    try {
+      const res = await shopify.scopes.request(METAOBJECT_SCOPES);
+      if (res.result === "granted-all") {
+        shopify.toast.show("Metaobjects allowed");
+        setSources(null);
+        revalidator.revalidate();
+      }
+    } catch {
+      shopify.toast.show("Couldn't ask for permission. Try again.", { isError: true });
+    }
+  };
+
+  const send = (data: Record<string, string>) => fetcher.submit(data, { method: "post" });
+  const save = () => send({ intent: "save", settings: JSON.stringify(draft) });
+  const discard = () => setDraft(JSON.parse(savedKey) as FeedSettings);
+  const change = (patch: Partial<FeedSettings>) => setDraft((cur) => ({ ...cur, ...patch }));
+  const go = (params: Record<string, string>) => setSearchParams(params, { preventScrollReset: true });
+
+  const copyFeedUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(d.feedUrl);
+      shopify.toast.show("Feed URL copied");
+    } catch {
+      shopify.toast.show("Couldn't copy. Select the URL and copy it.", { isError: true });
+    }
+  };
+
+  const sentId = String(fetcher.formData?.get("id") ?? "");
+  const rulePending =
+    intent === "rules_toggle" ? "toggle-all" : intent === "rule_save" ? "save" : intent === "rule_toggle" ? sentId : intent === "rule_delete" ? `delete:${sentId}` : null;
+  const mappingPending = intent === "mapping_save" ? "save" : intent === "mapping_delete" ? `delete:${sentId}` : null;
+  const blocklistPending = intent === "blocklist_save" ? "save" : intent === "blocklist_delete" ? `delete:${sentId}` : null;
+  // Switches show the new state right away.
+  const rulesEnabled = intent === "rules_toggle" ? fetcher.formData?.get("enabled") === "true" : d.settings.rulesEnabled;
+  const rules = d.rules.map((r) => (intent === "rule_toggle" && r.id === sentId ? { ...r, enabled: fetcher.formData?.get("enabled") === "true" } : r));
+
+  const actionPending =
+    intent === "sync" || intent === "stop_sync" || intent === "pause" || intent === "resume" || intent === "reset"
+      ? intent
+      : null;
+
+  return (
+    <s-page heading="Settings" inlineSize="large">
+      <SaveBar id={SAVE_BAR_ID} open={dirty}>
+        <button variant="primary" onClick={save} loading={saving ? "" : undefined}>
+          Save
+        </button>
+        <button onClick={discard} disabled={saving}>
+          Discard
+        </button>
+      </SaveBar>
+      <ConnectGoogleModal />
+
+      {/* Plain divs (not s-stack) so the tabs and menu can stick while the page scrolls. */}
+      <div className="fs-settings-page">
+        <div className="fs-settings-tabs">
+          <div className="fs-tabs fs-tabs--page" role="tablist" aria-label="Settings">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className="fs-tab fs-tone-info"
+                onClick={() => go(t.id === "feed" ? {} : { tab: t.id })}
+              >
+                <s-icon type={t.icon as "file"} />
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {tab === "feed" && (
+          <StatGrid compact>
+            <StatCard
+              label="Feed status"
+              value={d.syncing ? "Syncing" : d.settings.paused ? "Paused" : "Live"}
+              hint={d.settings.paused ? "Google gets the last copy" : "Google gets your latest products"}
+              icon={d.settings.paused ? "pause-circle" : "check-circle"}
+              tone={d.settings.paused ? "warning" : "success"}
+              onClick={() => go({ page: "actions" })}
+              selected={page === "actions"}
+            />
+            <StatCard
+              label="Target countries"
+              value={d.settings.targetCountries.length}
+              hint={d.settings.targetCountries.slice(0, 3).join(", ") + (d.settings.targetCountries.length > 3 ? "…" : "")}
+              icon="globe"
+              tone="info"
+              onClick={() => go({})}
+              selected={page === "configuration"}
+            />
+            <StatCard
+              label="Product updates"
+              value={REFRESH_LABEL[d.settings.refresh]}
+              hint="How fast changes reach the feed"
+              icon="refresh"
+              tone="magic"
+              onClick={() => go({ page: "sync" })}
+              selected={page === "sync"}
+            />
+            <StatCard
+              label="Last sync"
+              value={d.lastSynced}
+              hint={d.excludedCount ? `${d.excludedCount.toLocaleString()} products excluded` : "All products included"}
+              icon="clock"
+              tone="neutral"
+              onClick={() => go({ page: "actions" })}
+            />
+          </StatGrid>
+        )}
+
+        {tab === "customization" && (
+          <StatGrid compact>
+            <StatCard
+              label="AI optimization"
+              value={draft.ai.enabled ? "On" : "Off"}
+              hint={`${draft.ai.fields.length} fields · ${draft.ai.mode === "review" ? "you review first" : "automatic"}`}
+              icon="wand"
+              tone="magic"
+              onClick={() => go({ tab: "customization" })}
+              selected={customPage === "ai"}
+            />
+            <StatCard
+              label="Feed rules"
+              value={rules.filter((r) => r.enabled !== false).length}
+              hint={rulesEnabled ? `active of ${rules.length}` : "Rules are off"}
+              icon="code"
+              tone="info"
+              onClick={() => go({ tab: "customization", page: "rules" })}
+              selected={customPage === "rules"}
+            />
+            <StatCard
+              label="Metafields mapped"
+              value={d.settings.mappings.length}
+              hint="Sent to Google attributes"
+              icon="database"
+              tone="success"
+              onClick={() => go({ tab: "customization", page: "metafields" })}
+              selected={customPage === "metafields"}
+            />
+          </StatGrid>
+        )}
+
+        {tab === "integration" && (
+          <StatGrid compact>
+            <StatCard
+              label="Product links"
+              value={draft.integrations.headlessUrl ? "Headless" : "Shopify store"}
+              hint={draft.integrations.headlessUrl ? draft.integrations.headlessUrl.replace("https://", "") : "Default storefront"}
+              icon="globe"
+              tone="info"
+              onClick={() => go({ tab: "integration" })}
+              selected={integrationPage === "headless"}
+            />
+            <StatCard
+              label="Item IDs"
+              value={ITEM_ID_FORMATS.find((f) => f.value === draft.integrations.itemId)?.label ?? ""}
+              hint="Used to match reviews"
+              icon="star"
+              tone="warning"
+              onClick={() => go({ tab: "integration", page: "reviews" })}
+              selected={integrationPage === "reviews"}
+            />
+            <StatCard
+              label="Shopify Flow"
+              value={draft.integrations.flowEnabled ? "On" : "Off"}
+              hint="Include / exclude actions"
+              icon="automation"
+              tone="success"
+              onClick={() => go({ tab: "integration", page: "flow" })}
+              selected={integrationPage === "flow"}
+            />
+          </StatGrid>
+        )}
+
+        {tab === "account" && (
+          <StatGrid compact>
+            <StatCard
+              label="Store"
+              value={d.accountShop?.name ?? "—"}
+              hint={d.accountShop?.domain}
+              icon="store"
+              tone="success"
+              onClick={() => go({ tab: "account" })}
+              selected={accountPage === "account"}
+            />
+            <StatCard label="Merchant Center" value="Not connected" icon="store-online" tone="info" onClick={() => go({ tab: "account" })} />
+            <StatCard label="Google Ads" value="Not connected" icon="chart-line" tone="magic" onClick={() => go({ tab: "account" })} />
+            <StatCard
+              label="Plan"
+              value="Free"
+              hint="Early access"
+              icon="credit-card"
+              tone="warning"
+              onClick={() => go({ tab: "account", page: "billing" })}
+              selected={accountPage === "billing"}
+            />
+          </StatGrid>
+        )}
+
+        {tab === "power" && (
+          <StatGrid compact>
+            <StatCard
+              label="Blocklist rules"
+              value={d.settings.blocklist.length}
+              icon="disabled"
+              tone="critical"
+              onClick={() => go({ tab: "power" })}
+              selected={powerPage === "blocklist"}
+            />
+            <StatCard
+              label="Imported products"
+              value={d.imports ? d.imports.importedItems : "—"}
+              hint="Products with values from a file"
+              icon="import"
+              tone="success"
+              onClick={() => go({ tab: "power", page: "import" })}
+              selected={powerPage === "import"}
+            />
+            <StatCard
+              label="Countries"
+              value={d.settings.targetCountries.length}
+              hint="Currency and language per country"
+              icon="globe"
+              tone="info"
+              onClick={() => go({ tab: "power", page: "currency" })}
+              selected={powerPage === "currency" || powerPage === "languages"}
+            />
+            <StatCard
+              label="Local inventory"
+              value={draft.power.localInventory ? "On" : "Off"}
+              icon="location"
+              tone="magic"
+              onClick={() => go({ tab: "power", page: "local" })}
+              selected={powerPage === "local"}
+            />
+          </StatGrid>
+        )}
+
+        {tab === "power" ? (
+          <div className="fs-settings">
+            <SettingsNav
+              items={POWER_PAGES}
+              active={powerPage}
+              edited={edited}
+              onSelect={(id) => go(id === "blocklist" ? { tab: "power" } : { tab: "power", page: id })}
+            />
+            {powerPage === "blocklist" && (
+              <BlocklistSettings
+                rules={d.settings.blocklist}
+                targets={d.settings.targetCountries}
+                sources={blockSources}
+                loadingSources={lookupIntent === "blocklist_sources"}
+                pending={blocklistPending}
+                onLoadSources={() => lookup.submit({ intent: "blocklist_sources" }, { method: "post" })}
+                onSave={(rule) => send({ intent: "blocklist_save", data: JSON.stringify(rule) })}
+                onDelete={(id) => send({ intent: "blocklist_delete", id })}
+              />
+            )}
+            {powerPage === "import" &&
+              (d.imports ? (
+                <ImportExport
+                  importedItems={d.imports.importedItems}
+                  activity={d.imports.activity.map((a) => ({ ...a, createdAt: new Date(a.createdAt).toISOString() }))}
+                  importing={intent === "import"}
+                  exporting={exporting}
+                  clearing={intent === "imports_clear"}
+                  onImport={importCsv}
+                  onExport={exportCsv}
+                  onClear={() => send({ intent: "imports_clear" })}
+                />
+              ) : (
+                <SettingsPanelSkeleton />
+              ))}
+            {powerPage === "currency" &&
+              (pending ? (
+                <SettingsPanelSkeleton />
+              ) : (
+                <CurrencySettings value={draft} onChange={change} storeCurrency={d.currency} />
+              ))}
+            {powerPage === "languages" && <LanguageSettings value={draft} onChange={change} />}
+            {powerPage === "local" && <LocalInventorySettings value={draft} onChange={change} />}
+          </div>
+        ) : tab === "integration" ? (
+          <div className="fs-settings">
+            <SettingsNav
+              items={INTEGRATION_PAGES}
+              active={integrationPage}
+              edited={edited}
+              onSelect={(id) => go(id === "headless" ? { tab: "integration" } : { tab: "integration", page: id })}
+            />
+            {integrationPage === "headless" && <HeadlessSettings value={draft} onChange={change} />}
+            {integrationPage === "reviews" && <ReviewsSettings value={draft} onChange={change} />}
+            {integrationPage === "flow" && <FlowSettings value={draft} onChange={change} />}
+          </div>
+        ) : tab === "customization" ? (
+          <div className="fs-settings">
+            <SettingsNav
+              items={CUSTOM_PAGES}
+              active={customPage}
+              edited={edited}
+              onSelect={(id) => go(id === "ai" ? { tab: "customization" } : { tab: "customization", page: id })}
+            />
+            {customPage === "ai" && (
+              <AiOptimization
+                value={draft}
+                onChange={change}
+                loadingDescription={lookupIntent === "shop_description"}
+                onUseStoreDescription={() => lookup.submit({ intent: "shop_description" }, { method: "post" })}
+              />
+            )}
+            {customPage === "rules" && (
+              <FeedRules
+                rules={rules}
+                enabled={rulesEnabled}
+                pending={rulePending}
+                onToggleAll={(on) => send({ intent: "rules_toggle", enabled: String(on) })}
+                onToggle={(id, on) => send({ intent: "rule_toggle", id, enabled: String(on) })}
+                onSave={(rule) => send({ intent: "rule_save", data: JSON.stringify(rule) })}
+                onDelete={(id) => send({ intent: "rule_delete", id })}
+              />
+            )}
+            {customPage === "metafields" && (
+              <MetafieldMappings
+                mappings={d.settings.mappings}
+                sources={sources}
+                loadingSources={lookupIntent === "metafield_sources"}
+                metaobjectsAllowed={d.metaobjectsAllowed}
+                pending={mappingPending}
+                onLoadSources={() => lookup.submit({ intent: "metafield_sources" }, { method: "post" })}
+                onAllowMetaobjects={allowMetaobjects}
+                onSave={(m) => send({ intent: "mapping_save", data: JSON.stringify(m) })}
+                onDelete={(id) => send({ intent: "mapping_delete", id })}
+              />
+            )}
+          </div>
+        ) : tab === "account" ? (
+          <div className="fs-settings">
+            <SettingsNav
+              items={ACCOUNT_PAGES}
+              active={accountPage}
+              edited={edited}
+              onSelect={(id) => go(id === "account" ? { tab: "account" } : { tab: "account", page: id })}
+            />
+            {accountPage === "account" &&
+              (pending ? (
+                <SettingsPanelSkeleton />
+              ) : (
+                <AccountSettings shop={d.accountShop} feedUrl={d.feedUrl} onCopyFeedUrl={copyFeedUrl} />
+              ))}
+            {accountPage === "billing" && <BillingSettings />}
+          </div>
+        ) : (
+          <div className="fs-settings">
+            <SettingsNav
+              items={PAGES}
+              active={page}
+              edited={edited}
+              onSelect={(id) => go(id === "configuration" ? {} : { page: id })}
+            />
+            {page === "configuration" && <FeedSettingsForm value={draft} onChange={change} />}
+            {page === "actions" && (
+              <FeedActions
+                syncing={d.syncing}
+                progress={d.syncProgress}
+                lastSynced={d.lastSynced}
+                paused={d.settings.paused}
+                excludedCount={d.excludedCount}
+                rulesCount={d.rulesCount}
+                pending={actionPending}
+                onSync={() => send({ intent: "sync" })}
+                onStop={() => send({ intent: "stop_sync" })}
+                onPause={(paused) => send({ intent: paused ? "pause" : "resume" })}
+                onReset={() => send({ intent: "reset" })}
+              />
+            )}
+            {page === "shipping" && <ShippingSettings value={draft} onChange={change} />}
+            {page === "markets" && marketsLoading && <SettingsPanelSkeleton />}
+            {page === "markets" && !marketsLoading && (
+              <MarketsSettings
+                feedUrl={d.feedUrl}
+                currency={d.currency}
+                settings={draft}
+                onCopyFeedUrl={copyFeedUrl}
+              />
+            )}
+            {page === "sync" && <SyncSettings value={draft} onChange={change} />}
+          </div>
+        )}
+      </div>
+    </s-page>
+  );
+}
+
+export const headers: HeadersFunction = (headersArgs) => boundary.headers(headersArgs);

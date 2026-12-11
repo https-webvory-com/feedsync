@@ -1,0 +1,486 @@
+# Project Progress Log
+
+> **Rule:** Whenever work is completed on this project, update this file with what was built, which files were added/changed, and what checks passed. When starting a new session, read docs/START_HERE.md first.
+
+---
+
+## Current Status: Fresh start on screens (2026-12-11)
+
+All screens that existed before the owner and Claude started working together were removed
+(backup: `C:\Users\acer\Desktop\feedapp-old-screens-backup-2026-12-11.zip`). Sections 2–5 below
+describe that removed work and are kept only as history. The feed engine (`app/lib/`),
+webhooks and public feed URL stay; they power the new screens.
+
+### Completed Work
+
+#### 1. Backend & Feed Pipeline (Pre-existing)
+- [x] Prisma `Session` & `Feed` models (`prisma/schema.prisma`)
+- [x] Shopify Admin GraphQL product & shop info fetcher (`app/lib/products.server.ts`)
+- [x] Feed pipeline: mapper, filter, rules engine, health checker (0–100 score), XML serializer (TSV serializer exists in code but has no route/button yet) (`app/lib/feed/*`)
+- [x] Feed DB orchestration (`app/lib/feed.server.ts`)
+- [x] Public XML feed route (`/feeds/:token.xml` in `app/routes/feeds.$token[.]xml.tsx`)
+- [x] Shopify webhooks (`app/routes/webhooks.*.tsx`)
+
+#### 2. Folder Structure & Documentation
+- [x] Created clean modular structure: `app/components/`, `app/features/{dashboard,products,rules,settings}/`, `docs/`
+- [x] Added `docs/README.md`, `docs/PROGRESS.md`, `docs/UI_GUIDE.md`
+- [x] Added `s-app-nav` JSX intrinsic type declaration in `app/globals.d.ts`
+
+#### 3. Reusable UI Components (`app/components/`)
+- [x] `MetricCard.tsx` — KPI metric display card
+- [x] `ScoreBadge.tsx` — Score badge (`0-100`) with automatic tone (`success` / `warning` / `critical`)
+- [x] `CopyField.tsx` — Read-only value box with 1-click clipboard copy & "Copied" feedback
+- [x] `EmptyState.tsx` — Consistent empty state block
+- [x] `index.ts` — Barrel export
+
+#### 4. Feature Modules (`app/features/`)
+- [x] **Dashboard (`app/features/dashboard/`):**
+  - `FeedHealthBanner.tsx` — Overall feed readiness banner + KPI grid
+  - `IssueSummaryTable.tsx` — Aggregated errors & warnings table with severity badges and fix link
+  - `ProductPreviewTable.tsx` — Top items preview with score & stock badges
+  - `ConnectGoogleCard.tsx` — Aside card with copyable feed URL & quick setup steps
+- [x] **Products Explorer (`app/features/products/`):**
+  - `ProductFilterBar.tsx` — Search by title/SKU/ID + filter by status (All / Healthy / Needs Attention / Errors)
+  - `ProductItemsTable.tsx` — Full feed items table with price, stock, score badge, and inline issue summary
+- [x] **Filters & Rules Builder (`app/features/rules/`):**
+  - `FeedFilterForm.tsx` — Interactive form to configure & save product filters (`includeCollections`, `excludeTags`, `excludeVendors`, `minPrice`, `maxPrice`, `excludeOutOfStock`)
+  - `RulesListCard.tsx` — Create, view, and delete `FeedRule`s (Condition + Action builder) persisted to `Feed.rulesJson`
+- [x] **Settings & Export (`app/features/settings/`):**
+  - `FeedUrlCard.tsx` — Public Feed URL with copy button and regenerate token action (no TSV export link yet)
+  - `MerchantSetupGuide.tsx` — Step-by-step Google Merchant Center scheduled fetch guide
+
+#### 5. App Routes (`app/routes/`) & Config
+- [x] `app.tsx` — Embedded app navigation (`Overview`, `Products`, `Filters & Rules`, `Feed & Setup`)
+- [x] `app._index.tsx` — Overview dashboard (`/app`) with DB-cached summary + **Refresh feed** action
+- [x] `app.products.tsx` — Products & Feed Items explorer (`/app/products`) with server-side search, status filter, and 50-item pagination (feed is capped at 2,000 products; see below)
+- [x] `app/lib/feed.server.ts` & `prisma/schema.prisma` — Added SQLite snapshot caching (`lastProductCount`, `lastReadyPercent`, `lastIssuesJson`, `lastItemsJson`) so UI loads instantly without re-fetching 2,000 products on every page visit
+- [x] `app.rules.tsx` — Filters & Rules management (`/app/rules`) with Remix/React Router `action` saving to Prisma
+- [x] `app.settings.tsx` — Feed URL, token regeneration, XML/TSV download & setup guide (`/app/settings`)
+- [x] `shopify.app.toml` — Scope now `read_products` (see section 6) & `automatically_update_urls_on_dev = true`
+- [x] `shopify.web.toml` — Created from `shopify.web.toml.liquid` so `shopify app dev` starts `react-router dev` and creates the live tunnel
+
+### Verification
+- `npm run typecheck`: Passed (0 errors)
+- `npm run build`: Passed
+
+---
+
+## Next / Future Roadmap
+- [ ] **Bulk / Inline Item Fixer:** Allow editing missing brand/GTIN/google_product_category directly or via metafields from `/app/products`
+- [ ] **Rule Preview Mode:** Live before/after preview of how a rule affects sample products before saving
+- [ ] **Direct Google Merchant API Sync:** OAuth + Content API / Merchant API direct push (beyond scheduled XML fetch)
+- [ ] **Multi-Feed / Multi-Country Support:** Allow multiple `Feed` records per shop (different target countries/currencies)
+- [ ] **Automated Tests:** Unit tests for `app/lib/feed/*` and UI smoke tests
+
+---
+
+## 6. Review fixes (2026-12-11)
+- `shopify.app.toml`: compliance webhooks now point to their real routes (`/webhooks/customers/data_request`, `/webhooks/customers/redact`, `/webhooks/shop/redact`); the old `/webhooks/privacy` URI had no route. Scope reduced to `read_products`. Removed template leftovers (demo metafield, example metaobject, price-change event). Added `products/create|update|delete` webhooks.
+- `prisma`: new migration `20261211120000_feed_cache` adds `lastXml`, `lastTruncated`, `isStale`, and also the snapshot columns (`lastProductCount`, `lastReadyPercent`, `lastIssuesJson`, `lastItemsJson`) that were previously added with `db push` only and were missing from migrations.
+- Public feed `/feeds/:token.xml`: serves cached XML; regenerates when older than 6h, or when a product webhook marked it stale (at most every 15 min). Concurrent requests share one regeneration; on Shopify errors it falls back to the cached XML. Returns 410 after uninstall (no session).
+- `products.server.ts`: typed GraphQL responses (lint fix), GraphQL error check for shop query, dropped `inventoryQuantity` (stock uses `availableForSale`), and reports `truncated` when the 2,000-product / 100-variant cap is hit. Dashboard shows a warning banner when truncated.
+- Known follow-ups: Bulk Operations for big catalogs; `ProductVariant.barcode` and `.image` are deprecated in 2026-10; SQLite must be replaced for production; TSV export route.
+
+### Verification
+- `npm run typecheck`, `npm run lint`, `npm run build`: passed
+
+---
+
+## 7. Project handbook (2026-12-11)
+- Added `docs/START_HERE.md` (read-first handbook), `ROADMAP.md`, `BUILT_FOR_SHOPIFY.md`,
+  `FEATURE_RESEARCH.md`, `ENGINEERING.md`, `DECISIONS.md`.
+- `CLAUDE.md` now points to `docs/START_HERE.md`.
+- Next: owner shares competitor link → Phase 1 design.
+
+---
+
+## 8. Phase 1 — Products page redesign (2026-12-11)
+Competitor (Nabu) analysed in `docs/FEATURE_RESEARCH.md`. Owner: design/frontend only for now;
+premium, interactive, colourful.
+- **Health funnel cards** (`features/products/ProductStatusCards.tsx`): All / Ready / Needs attention /
+  Blocked / Excluded with coloured icons and % share; clicking a card filters the table.
+- **Index table** (`features/products/ProductIndexTable.tsx`): debounced search, "Filter and sort"
+  popover (stock, sort, rows per page), removable filter chips, clear all, thumbnails (CDN-resized),
+  title links to the product in Shopify admin, sale price, score, status badge, "What to fix" column,
+  page-select checkbox, bulk **Exclude from feed / Include in feed**, pagination, empty states.
+- **Query logic** (`features/products/productQuery.ts`): URL-backed view/search/stock/sort/page/pageSize,
+  server-side filter, sort and paging (only one page is sent to the browser).
+- **Blocklist**: `Filter.excludeProductIds`; `setProductsExcluded` in `lib/feed.server.ts` updates the
+  snapshot and stats immediately and clears the cached XML. Excluded items stay visible in the app but
+  are left out of the XML.
+- `lib/feed.server.ts`: shared `summarize()`; snapshot items now carry `productId`, `image`, `salePrice`,
+  `excluded` (old snapshots regenerate automatically). Saving filters/rules now clears cached XML
+  (previously the public feed kept old settings for up to 6h) and keeps the blocklist.
+- Removed `ProductFilterBar.tsx`, `ProductItemsTable.tsx`. Added `app/lib/format.ts`.
+- Verification: typecheck, lint, build passed; Polaris components validated (App Home v1.0).
+  Not yet checked visually in a dev store.
+
+### Fix (2026-12-11): empty snapshot on Overview
+Dev DB had a feed generated before the snapshot columns existed (`lastItemCount` 39,831 but
+`lastItemsJson` empty, `lastProductCount` null), so Overview showed 0 products / 0% ready.
+`getCachedFeedSummary` now regenerates when `lastProductCount` is null.
+Note: this dev store has ~40k variants; the whole snapshot is parsed on each page load —
+move items into a real table before launch (Phase 4), sooner if pages feel slow.
+
+---
+
+## 9. Fresh start on screens (2026-12-11)
+Owner: no screens from before our work together; every screen is designed from scratch.
+- Removed: Overview (`app._index.tsx` content), `app.rules.tsx`, `app.settings.tsx`,
+  `features/dashboard`, `features/rules`, `features/settings`, `components/MetricCard.tsx`,
+  `components/CopyField.tsx`. Backup zip on the Desktop (see top of this file).
+- `app._index.tsx` now redirects to `/app/products`; nav shows only Products.
+- Kept: feed engine, webhooks, public feed, Products screen (built in section 8).
+- Until Feed setup is redesigned there is no screen showing the public feed URL, and
+  filters/rules can't be edited in the UI (stored settings still apply).
+- Verification: typecheck, lint, build passed.
+
+---
+
+## 10. Premium design layer + new Home (2026-12-11)
+Owner: premium UI, best UX, interactive, hover animations, colourful, not cluttered.
+- `app/styles/app.css` (loaded in `root.tsx`): tone colours, cards with accent strip + hover lift,
+  icon tiles, animated ring/bars/meters, hover rows, setup steps, reduced-motion support.
+- `app/components/ui.tsx`: `StatCard`, `StatGrid`, `HealthRing`, `StatusBar`, `IconTile`, `Meter`.
+- **Home** (`routes/app._index.tsx`, `features/home/`): hero with animated health ring, plain-language
+  headline, status bar with clickable legend and one next-best-action button; KPI cards (feed score,
+  variants in feed, products synced, last sync); **Top fixes** (top 5 issues, each opens Products
+  filtered to it); **Get listed on Google** aside (3 steps, progress, feed URL copy, Merchant Center link);
+  refresh with toast; banner when the catalog is truncated.
+- Products: status cards now use `StatCard`; new `issue` URL filter with a removable chip.
+- Nav: Home, Products.
+- Verification: typecheck, lint, build passed; Polaris parts validated (v1.0). Not yet seen in a dev store.
+
+---
+
+## 11. Blank app fix: background sync + compressed storage (2026-12-11)
+Symptom: app stayed blank; terminal printed feed XML. Cause: the first page load built the whole
+feed (2,000 products / ~40k variants) inside the page request, and saving it failed — Prisma
+prints the full query data (the XML) with its error. Nothing was saved, so every load retried.
+- Feed is never built in a page request now: `startSync(shop)` in `lib/feed.server.ts` runs in the
+  background (one per shop), status in `Feed.syncStatus/syncError/syncStartedAt`.
+- Screens: `getFeedSummary(shop)` returns instantly; first sync shows `FirstSyncState`, later syncs
+  show `SyncBanner`; pages poll every 3 s while syncing and toast when done (`components/sync.tsx`).
+  Refresh buttons start a background sync. Failures show a short message with "Try again".
+- Storage: `lastItemsJson`/`lastXml` text columns replaced by gzip blobs `itemsGz`/`xmlGz`
+  (migration `20261211130000_compress_snapshot_background_sync`). XML is built per item and
+  compressed as a stream (`googleXmlChunks` + `gzipChunks`). Item snapshot cached in memory per shop.
+- Public feed serves gzip directly (`Content-Encoding: gzip`), refreshes in the background when old,
+  returns 503 + Retry-After only before the first feed exists.
+- Product descriptions are computed once per product (shared by its variants).
+- Errors are logged as one short line (`errorSummary`), never with query data.
+- Load test (synthetic 2,000 products × 20 variants, 5k-char descriptions, 10 images): build 0.7 s,
+  compress 7 s, save 0.26 s, load + parse 0.28 s, heap ~165 MB.
+- Verification: typecheck, lint, build passed. Owner must restart `npm run dev` (new Prisma client).
+
+---
+
+## 12. Products screen: competitor parity (2026-12-11)
+Everything on Nabu's "All products and variants" screen now has a place on ours.
+- Header: **Update feed** (primary), **Copy feed URL**, **Download XML**.
+- `ProductToolbar`: market select (one option, "All markets · currency"), live sync dot with
+  "Synced from Shopify …", **Sync Google statuses** (opens `ConnectGoogleModal`), **Merchant Center issues** link.
+- `GooglePerformanceCards`: Impressions, Clicks, CTR, Conversion rate. Shows "—" and a Connect Google
+  button until Phase 2; never invented numbers.
+- `ViewTabs` (replaces `ProductStatusCards`, deleted): All / Ready / Needs attention / Blocked / Excluded
+  with coloured counts; saved views as tabs; **More views** menu (Google statuses → connect modal,
+  Delete view); **+** popover saves current filters. Saved views in DB (`SavedView`,
+  `lib/savedViews.server.ts`, max 20, name ≤ 40). URL `sv=<id>` marks the open view; paging keeps it,
+  any other change drops it.
+- Table filter row: search (name, SKU, GTIN, variant ID), **Add filter** popover (stock, issue with
+  counts), Sort select; chips for active filters. Footer: rows per page + "Showing x–y of z".
+- `sku` (from MPN/variant SKU) added to the item snapshot. Re-sync once to fill it for existing feeds.
+- Home: `FeedbackCard` (Good / Bad with note in a modal / dismiss), stored in `Feedback`
+  (`lib/feedback.server.ts`), asked at most every 90 days. Does not trigger the Shopify review prompt.
+- Migration `20261211140000_feedback_saved_views`.
+- CSS: `.fs-tab*`, `.fs-live`, `.fs-feedback`, `.fs-row--static`.
+- Verification: typecheck, lint, build passed; Polaris code validated (App Home v1.0). Owner must stop
+  dev, run `npx prisma generate`, restart (the engine DLL was locked during generate).
+
+---
+
+## 13. Settings (feed settings) + dropdowns + sticky product controls (2026-12-11)
+Client needs a working feed first, so Settings > Feed settings came next (Nabu parity, our own UI).
+- Route `app/routes/app.settings.tsx`, nav "Settings". Tabs: **Feed settings**, **Account** (`?tab=account`).
+  App Bridge `SaveBar` shows Save/Discard when the draft differs; saving rebuilds the feed in the background.
+- Feed settings (`features/settings/FeedSettingsForm.tsx`, left section nav with anchors):
+  target countries (cards, remove, searchable add), content language, UTM parameters (+ live link
+  preview), main image position (1–10; a variant's own image still wins), title source
+  (product / SEO) + "add variant options to titles", description source (product / SEO), new products
+  (auto-add / keep out until included), checkout link (`checkout_link_template`, in-stock only).
+- Engine: `lib/feed/settings.ts` (`FeedSettings`, defaults, `parseFeedSettings` sanitises anything);
+  `mapper.ts` applies them; products query adds `createdAt` and `seo { title description }`;
+  `feed.server.ts` adds `getFeedSettings`, `saveFeedSettings`, and the opt-out logic
+  (`excludeNewProducts`, remembers handled ids in `Filter.newProductsSeen`). Column `Feed.settingsJson`,
+  migration `20261211150000_feed_settings`.
+- Target countries and language are stored and shown; Google applies them per data source in
+  Merchant Center (a file feed carries no country). Per-country feeds come with Markets sync.
+- Account tab: feed URL with copy + Merchant Center link; Merchant Center and Google Ads cards
+  ("Not connected", open the connect modal).
+- New `components/Dropdown.tsx` replaces every `s-select` (Products filters/sort/rows, market,
+  language, add country): field-style trigger, styled option list, check mark, search for long lists.
+- Products: tabs + search + filters moved into a sticky bar (`.fs-sticky`) above the table card;
+  Stock and Issue are now their own dropdowns (the "Add filter" popover is gone).
+- Verified: typecheck, lint, build; Polaris code + products query validated; mapper tested with settings.
+  Not yet seen in the browser. Prisma client must be regenerated (dev stopped) before running.
+
+---
+
+## 14. Settings redesign: colourful, easier, sticky (2026-12-11)
+Owner: settings looked boring; wants easy to understand, small interactions, colour; tabs and
+section menu sticky.
+- Sticky: settings tabs (`.fs-settings-tabs`) and section menu (`SettingsNav`, `.fs-subnav`, top 64px);
+  the page uses plain divs instead of `s-stack` so sticky works. "Unsaved changes" pill in the tab bar.
+- `SettingsNav`: icon per section in its tone, highlights the section in view (IntersectionObserver),
+  smooth scroll on click, orange dot on sections with unsaved changes (`SECTION_FIELDS`).
+- `SettingsCard`: colour icon tile, hover shadow + tone strip on the left.
+- `controls.tsx`: `ChoiceCards` (option cards with icon, example text, "Recommended", animated check)
+  replace radios; `SwitchCard` (switch with On/Off) replaces checkboxes.
+- Main image: 10 coloured tiles to pick from (was a number field).
+- UTM: "Use recommended values" (google / cpc / google_shopping) and Clear; on/off pill.
+- New products got its own card. Countries: "Add country" is a dashed tile in the grid.
+- `GooglePreview`: sticky live mock of a Google listing (title, image, description, link with UTM,
+  checkout) built from the unsaved draft; changed parts flash. Sample product, labelled as such.
+  Hidden below 1180px width.
+- Verified: typecheck, lint, build; new icons validated (v1.0). Not yet seen in the browser.
+
+---
+
+## 15. Settings: all Nabu feed pages, simplified look (2026-12-11)
+Owner: section 14 had too much content. Settings now follow the reference: simple text menu,
+short cards (heading + one line + control), no icon tiles, no live preview.
+- Layout: tabs Account | Feed settings (sticky). Feed settings has a sticky left menu of pages
+  (`?page=`): Feed configuration, Feed actions, Shipping, Shopify Markets, Sync settings.
+  Orange dot on a page with unsaved changes. Save bar for drafts; actions apply at once.
+- Feed configuration: countries, language, UTM, main image (dropdown), title/description/new
+  products (compact option cards), variant in title + checkout link (switch rows).
+- Feed actions (`FeedActions`): Sync now (background sync + polling); Pause/Resume feed
+  (`setFeedPaused`: Google keeps the frozen XML, admin screens still update); Reset product changes
+  (`resetProductChanges`: clears blocklist + rules, confirm modal).
+- Shipping: target countries marked "Not synced" + "Copy shipping from Shopify" (connect modal);
+  order handling time min/max days → `min_handling_time` / `max_handling_time` in the feed.
+- Shopify Markets: "Coming soon" card + Open Markets; data feed URL with copy.
+- Sync settings: Instant (rebuild ~2 min after product webhooks, debounced) / Hourly / Daily
+  (`REFRESH_RULES`, `onProductsChanged`).
+- Removed: `GooglePreview`, icon-tile settings cards, image tiles. `controls.tsx` now has
+  `ChoiceCards` (radio cards) and `SwitchRow`.
+- `Dropdown` rewritten: list always opens below the button (native top-layer popover, positioned by
+  JS, shrinks and scrolls when space is short), Esc/arrow keys, outside click closes.
+- Verified: typecheck, lint, build; Polaris code validated (v1.0); handling-time mapping tested.
+
+---
+
+## 16. Settings: our own design, dashboard style (2026-12-11)
+Owner: don't copy the reference; understand it and make ours better, with the same look as the
+Home/Products dashboard. Balance kept: dashboard colour and motion, but short text (no previews).
+- Top of Feed settings: `StatGrid` summary (Feed status Live/Paused, Target countries, Product
+  updates mode, Last sync); each card opens its settings page.
+- Left menu: colour icon per page, card-style active item with tone strip, unsaved dot.
+- `SettingsCard` has a colour `IconTile` again; tone strip slides in on hover, icon tilts.
+- `ChoiceCards` options have icon + tone; selected card takes the option's colour. `SwitchRow` is a
+  bordered row with icon that takes its tone when on. Country codes rotate tones.
+- Verified: typecheck, lint, build; icons validated (v1.0).
+
+---
+
+## 17. Country flags (2026-12-11)
+- Round flag SVGs for the 69 target countries in `public/flags/` (from `country-flag-icons` 1x1,
+  MIT, licence in `public/flags/LICENSE.txt`; 136 KB total, lazy-loaded, self-hosted).
+- `features/settings/CountryFlag.tsx` (falls back to the ISO code badge); flags in country cards
+  (Target countries, Shipping) and in the "Add country" dropdown (`DropdownOption.image`).
+- Verified: typecheck, lint, build; `/flags/US.svg` served as image/svg+xml through the dev tunnel.
+
+- 2026-12-11: removed the hover tone strip on settings cards and the hover shadows/lift on inner
+  cards (country, options, switches, dropdown); hover = darker border + light grey background.
+
+---
+
+## 18. Feed labels, language change, thin scrollbars, Shopify sync button (2026-12-11)
+- Feed labels: `settings.feedLabels` (country → label; default = country code; `A-Z 0-9 _ -`, max 20),
+  helpers `cleanFeedLabel` / `feedLabelFor` in `lib/feed/settings.ts`. `FeedLabelsModal.tsx` edits
+  them per country with inline errors; the Countries card shows "Label XX" and "View N more" after two full rows (columns measured);
+  Shopify Markets page lists each country's label.
+- Language: `LanguageModal.tsx` – pick a language, see what stays (products, settings) and what to
+  do in Merchant Center, then "Change to X". Nothing is deleted.
+- All dropdown panels: thin light scrollbar. Main-image dropdown has no search.
+- Feed actions: "Sync Shopify" button with the Shopify bag (`components/ShopifySyncButton.tsx`,
+  logo `public/brand/shopify-bag.svg`, CSS `.fs-btn`), spinner while syncing.
+- Verified: Polaris modal/text-field code validated (v1.0); typecheck, lint, build; button rendered.
+
+---
+
+## 19. Loading skeletons (2026-12-11)
+- `components/skeletons.tsx`: `Sk` shimmer block plus page skeletons shaped like the real pages
+  (`HomeSkeleton`, `ProductsSkeleton`, `SettingsSkeleton`, `SettingsPanelSkeleton`, `SkTableRows`).
+- `routes/app.tsx`: while another page's loader runs, that page's skeleton replaces the old page.
+- Products table: filter, sort, search or page change shows skeleton rows instead of stale rows.
+- Settings: tab/sub-page switches render instantly from the local draft; only Shopify Markets (store
+  currency from Shopify) shows a panel skeleton while it loads.
+- `useDelayedFlag`: skeletons appear only after 150 ms, so fast loads never flash. Reduced motion
+  turns the shimmer off. CSS `.fs-sk*`.
+- Verified: typecheck, lint, build; the three page skeletons were rendered and checked.
+
+---
+
+## 20. Settings: Product customization tab (2026-12-11)
+- New tab with stat summary (AI on/off, active rules, metafields mapped) and three pages:
+  - **AI optimization** (`AiOptimization.tsx`, saved with the save bar in `settings.ai`): on/off,
+    fields (CheckCards), which products (needs work / score below N / all), countries, approval mode
+    (review first or automatic), keep up to date, words AI never uses (`WordChips`), store summary
+    with "Use store description" (`shop.description`). Marked "Early access": the AI writer itself
+    is not built yet (provider and credits to decide).
+  - **Feed rules** (`FeedRules.tsx`): master switch, rule list with per-rule switch, edit, delete
+    (confirm), three quick-start templates, rule modal with If (conditions) / Then (actions) and
+    `{brand}`-style tokens. Engine `lib/feed/rules.ts` now fills tokens, adds spaces, skips off rules.
+  - **Metafields & metaobjects** (`MetafieldMappings.tsx`): map product or variant metafields (from
+    definitions, or typed namespace + key) to Google attributes; metaobject references pick a field.
+    Metaobjects use **optional scopes** (`read_metaobjects`, `read_metaobject_definitions`) asked via
+    App Bridge `shopify.scopes.request` only when needed. Sync fetches only mapped metafields
+    (aliased in the product query; smaller pages when mappings exist).
+- Rules and mappings save right away (own actions) and rebuild the feed; AI settings save without
+  a rebuild. Shared model in `lib/feed/customization.ts`.
+- Settings content now uses the full page width (menu 220px + content).
+- Verified: GraphQL and Polaris validated; typecheck, lint, build; 15 logic checks passed.
+
+---
+
+## 21. Settings: Integration tab (2026-12-11)
+- Settings `integrations` (`lib/feed/integrations.ts`), saved with the save bar; stat summary on top.
+- **Headless store**: switch + storefront address + product path (`{handle}` `{product_id}`
+  `{variant_id}`), example link. Feed links use it (`productLink` in the mapper; UTM still added).
+- **Product reviews**: pick the reviews app (Judge.me, Reviews.io, Stamped, Loox, Okendo, Yotpo) and
+  the matching item / group ID formats are set; or choose formats directly (variant ID, Shopify
+  Google channel `shopify_US_…`, product_variant, SKU, barcode; group: product ID, Shopify, SKU).
+  `formatFeedIds` changes only the XML; missing or repeated SKUs/barcodes fall back to variant ID.
+- **Shopify Flow**: two Flow action extensions (`extensions/flow-include-in-google`,
+  `extensions/flow-exclude-from-google`) call `routes/flow.$action.tsx` (`authenticate.flow`),
+  which includes / excludes the product. On/off switch in settings.
+- Verified: Polaris validated (icon `flow` → `automation`); typecheck, lint, build; 11 checks passed.
+- 2026-12-11: fixed the layout shifting sideways when switching tabs (scrollbar gutter reserved)
+  and long ID examples spilling out of option cards.
+
+---
+
+## 22. Settings: Power tools tab (2026-12-11)
+- **Blocklist** (works): rules = countries + collections and/or product types (both empty = all
+  products). Matching products get `shopping_ads_excluded_country` (they stay in the feed). Saved
+  right away in `settings.blocklist`; collections and types loaded from Shopify (`fetchBlocklistSources`).
+- **Import / export** (works): Export CSV = exactly what Google gets (read from the stored XML,
+  `routes/app.export.tsx`, downloaded with App Bridge's authenticated fetch). Import CSV/TSV
+  (`s-drop-zone`): `id` column + any Google attribute; empty cells change nothing; only values that
+  differ from the feed are kept (re-importing an untouched export changes nothing). Stored gzip in
+  `Feed.overridesGz`, applied last (wins over rules and metafields). "Remove imported values".
+  Activity of the last 7 days (`FeedActivity`). Migration `20261211160000_power_tools`.
+- **Multi-currency / Multi-language / Local inventory** (preferences, "Coming soon"): saved in
+  `settings.power`; applied when per-country feeds arrive with Shopify Markets sync.
+- Logic in `lib/feed/powertools.ts`. Verified: GraphQL + Polaris validated; typecheck, lint, build;
+  14 checks (blocklist matching, CSV quotes/new lines, TSV, import rules, XML ↔ CSV round trip).
+- Needs `npx prisma generate` with dev stopped (new column + model).
+
+---
+
+## 23. Settings: Account tab redesign (2026-12-11)
+- Same layout as the other tabs: compact summary (Store, Merchant Center, Google Ads, Plan), left menu
+  (Account, Billing & plan), cards.
+- **Your store**: `s-avatar` with the store's initials, name, plan badge, email and domain
+  (`fetchAccountShop`: `shop { name email primaryDomain plan }`), Shopify logo.
+- **Google Merchant Center / Google Ads**: Google account row (photo + name + email once signed in;
+  empty avatar until then) with a **"Sign in with Google"** button (Google "G" logo,
+  `public/brand/google-g.svg`), account field and "Copy shipping settings" (enabled after sign-in).
+  Sign-in opens the Connect Google modal until Phase 2 OAuth exists.
+- Feed URL card kept ("Add your feed by hand"). Billing & plan: "Free · Early access".
+- `components/BrandButton.tsx` (Shopify / Google logo buttons, `showModal`); ShopifySyncButton uses it.
+
+---
+
+## 24. Backend: full catalog with Bulk Operations + image dedupe (2026-12-11)
+- **No more 2,000-product cap.** `fetchProducts` counts active products first: up to 250 it uses the
+  quick paged fetch; above that a **Bulk Operation** (`bulkOperationRunQuery` → poll
+  `bulkOperation(id)` every 1–5 s, at most 12 min → stream the JSONL line by line → rebuild products
+  from `__parentId`, child type read from the GID). No variant cap, no rate-limit cost, mapped
+  metafields kept. If bulk can't run, the old paged fetch (2,000 cap) is the fallback, so a sync
+  never fails because of it.
+- **Needs (one time, owner):** Dev Dashboard → Apps → FeedSync → Settings → Access requests →
+  **Enable bulk queries**. Without it Shopify answers "Access denied" and the fallback is used.
+  Access lapses if no bulk query runs for 31 days (our daily sync keeps it alive).
+- Test store: 12,499 active products; paged fallback = 2,000 products / 39,831 variants in 69 s.
+  After enabling bulk queries: **12,499 products / 213,575 variants in 264 s**, not truncated,
+  ~200 MB heap. The feed is now ~5x bigger: watch sync time and memory on the first full sync.
+- **Duplicate image removed:** additional images skip the main image and repeats, compared without
+  protocol and `?v=` query. The stored XML had the main image as the first additional image in
+  3,353 of 3,990 checked items; the next sync drops them. Images capped at 11 per product (Google limit).
+- Verified: GraphQL validated (2026-10); typecheck, lint; 6 checks (JSONL in odd chunks, children,
+  metafields, dedupe); live run against the store.
+
+---
+
+## 25. Google product category, image message, sync progress bar (2026-12-11)
+- **google_product_category filled automatically** from the product's Shopify category
+  (`category { id }` in both product queries). Mapping = Shopify's open taxonomy
+  (`Shopify/product-taxonomy`, MIT, shopify/2026-11 → google/2021-09-21): 14,528 categories stored as
+  5,611 entries (a child inherits its parent's Google ID), 96 KB, server-only
+  (`lib/google-categories.data.server.ts`, regenerate with `node scripts/google-categories.mjs`).
+  Metafield mappings, rules and imports still override it. Test store: 12,168 of 12,499 products
+  have a category (mostly Dresses → 2271). Test: all 14,528 lookups match the source.
+- **"Main image missing" checked:** not a bug. Those 99 products have no media in Shopify. The issue
+  now reads "No product image in Shopify" so the merchant knows where to fix it.
+- **Sync progress bar** on Home, Products (first sync + refresh) and Settings > Feed actions:
+  step + percent ("Reading products from Shopify · 5,812 of 12,499", "Downloading products",
+  "Checking products for Google", "Saving your feed"). Percent comes from the bulk run's
+  `rootObjectCount` / product count, then parsed products; fill eases between 3 s polls with a light
+  shine (off with reduced motion). Kept in memory beside `inFlight`; without it the bar just moves.
+- **First full sync on the test store:** 12,499 products, 213,575 variants, 98% ready, score 82.
+
+## 26. Stop a running sync + slim refresh strip (2026-12-11)
+- **Stop:** Home and Products (Stop on the strip) and Settings > Feed actions ("Stop sync" replaces
+  the sync button while it runs). `stopSync(shop)` aborts the run: the bulk export is cancelled at
+  Shopify (`bulkOperationCancel`), the download stops, and nothing is saved, so the feed Google reads
+  stays as it was. Status `stopped` → toast "Sync stopped. Your feed is unchanged." No paged fallback
+  after a stop. Not offered on the first sync (there is no feed to keep yet).
+- Sync state (`inFlight`, progress, stop handles) lives on `globalThis` so a dev reload still sees a
+  running sync (the bar showed no percent before because of this).
+- **Slim strip** (`SyncStrip`) replaces the tall "Refreshing your feed" card: one row (spinner,
+  title, step, percent, Stop) over a 6px bar, ~64px instead of ~165px. First sync keeps the large state.
+- Verified: typecheck, lint, Polaris validated; abort test (cancel sent, AbortError, no fallback).
+- Fix (same day): Stop took up to 5 s (bulk poll sleep) and the button stayed clickable, so it
+  needed 2–3 clicks. Now the poll sleep wakes on stop (stops in ~15 ms in the test), the strip
+  switches to "Stopping… your current feed stays as it is" with a grey bar and no button, and late
+  progress updates can't undo it. Stop is a small bordered button with a red stop square.
+
+---
+
+## 27. Big feed check + BFS audit (2026-12-11)
+Test store after the full sync: 213,575 items, XML **659.5 MB** (15.4 MB gzip), snapshot 4.2 MB gzip.
+- **Over Node's ~512 MB string limit, so three paths would crash; now all stream** (`gunzipChunks`,
+  `gunzipStream`, `gzipStream` in `gzip.server.ts`, `itemsFromXmlChunks` in powertools):
+  - Feed URL without gzip: streamed (659.5 MB in 1.7 s, 187 MB RSS). Gzip clients get the stored bytes.
+  - Export CSV: item by item, sent gzip (`Content-Encoding`), 213,575 rows in 12 s, 12 MB download.
+  - Import: streams the feed and keeps only the imported ids.
+- **Admin speed:** Home counts without sorting (`countItems`): 536 → 19 ms. Products: sort keys
+  computed once per item (no `localeCompare` in the comparator): 620 → 167 ms first load; last 6
+  filtered lists cached per snapshot (paging 0 ms). Snapshot memory 200 → 121 MB by sharing identical
+  issue lists (29 distinct lists for 213k items). Item cache capped at 600k items instead of 20 shops.
+- **GDPR shop/redact** now deletes every table (FeedActivity, SavedView, Feedback, Feed, Session) in
+  one transaction (`deleteShopData`). Uninstall stops a running or scheduled sync (`stopShopWork`).
+- **Instant sync fixed:** the debounce timer was reset by every change (a store editing all day never
+  synced) and changes during a sync were lost for up to 6 h. Now one timer per burst (2 min, not
+  pushed back), at least 15 min between rebuilds, and a change during a sync keeps the feed stale and
+  schedules the next run.
+- **Error page:** non-Shopify errors showed the framework's raw error screen. Now a calm card
+  ("This page couldn't load… your feed is not affected", Reload), plain HTML as Polaris isn't loaded there.
+- Checked OK: uninstall/scopes/products/GDPR webhooks subscribed; feed URL 410 after uninstall;
+  skeletons + scrollbar gutter (CLS); category data not in the client bundle.
+- Verified: typecheck, lint, build; old tests pass; stream and speed tests on the real 213k feed.
+
+---
+
+## 28. Google connection setup (owner, 2026-12-11)
+- Google Cloud project created by the owner; OAuth client type **Web application**.
+- Redirect URI: `https://feedsync.webvory.com/google/callback` (domain not live yet; production host
+  will be feedsync.webvory.com). A fixed dev URL (ngrok static domain) is still to be added.
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` live in `.env` (git-ignored). Never put them in docs or code.
+- To do: rotate the client secret before launch (it was shared in a chat once).
+- `.env` filled: Google client ID/secret, `GOOGLE_REDIRECT_URI`, `GOOGLE_TOKEN_KEY` (random 32 bytes,
+  encrypts stored Google tokens; must be the same on the live host). Shopify values are commented out:
+  the CLI sets them in dev, the live host sets them. `.env.example` lists every variable (no values)
+  and is not git-ignored.

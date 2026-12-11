@@ -1,0 +1,863 @@
+import db from "../db.server";
+import { unauthenticated } from "../shopify.server";
+import {
+  buildFeed,
+  googleXmlChunks,
+  lastId,
+  parseFeedSettings,
+  type FeedSettings,
+  READY_SCORE,
+  type CachedFeedItem,
+  type CachedIssueSummary,
+  type Filter,
+  MAX_MAPPINGS,
+  MAX_RULES,
+  parseMapping,
+  parseRule,
+  parseRules,
+  formatFeedIds,
+  applyOverrides,
+  CSV_HEADER,
+  itemCsvLine,
+  itemsFromXmlChunks,
+  readImport,
+  parseBlocklistRule,
+  MAX_BLOCKLIST_RULES,
+  type Overrides,
+  type GoogleItem,
+  type FeedIssue,
+} from "./feed";
+import { errorSummary, gunzipChunks, gunzipJson, gzipChunks, gzipJson, gzipStream } from "./gzip.server";
+import { fetchGrantedScopes, fetchProducts, fetchShopInfo } from "./products.server";
+
+export type { CachedFeedItem, CachedIssueSummary } from "./feed";
+
+type Admin = Parameters<typeof fetchProducts>[0];
+
+/** Every Feed column except the large blobs, for queries that don't need them. */
+const FEED_META = {
+  id: true,
+  shop: true,
+  token: true,
+  filterJson: true,
+  rulesJson: true,
+  settingsJson: true,
+  lastScore: true,
+  lastProductCount: true,
+  lastItemCount: true,
+  lastReadyPercent: true,
+  lastIssuesJson: true,
+  lastGeneratedAt: true,
+  lastTruncated: true,
+  isStale: true,
+  syncStatus: true,
+  syncError: true,
+  syncStartedAt: true,
+  createdAt: true,
+} as const;
+
+export type FeedMeta = Awaited<ReturnType<typeof getOrCreateFeed>>;
+
+export function getOrCreateFeed(shop: string) {
+  return db.feed.upsert({ where: { shop }, update: {}, create: { shop }, select: FEED_META });
+}
+
+export function parseFilter(feed: Pick<FeedMeta, "filterJson">): Filter {
+  return JSON.parse(feed.filterJson || "{}") as Filter;
+}
+
+// ---------------------------------------------------------------------------
+// Item snapshot (what admin screens read), cached in memory per shop
+// ---------------------------------------------------------------------------
+
+const itemCache = new Map<string, { version: number; items: CachedFeedItem[] }>();
+/** Cap by items, not shops: one 200k-variant store weighs as much as hundreds of small ones. */
+const ITEM_CACHE_MAX_ITEMS = 600_000;
+
+async function loadItems(feed: FeedMeta): Promise<CachedFeedItem[]> {
+  const version = feed.lastGeneratedAt?.getTime() ?? 0;
+  const cached = itemCache.get(feed.shop);
+  if (cached && cached.version === version) return cached.items;
+
+  const row = await db.feed.findUnique({ where: { id: feed.id }, select: { itemsGz: true } });
+  const items = gunzipJson<CachedFeedItem[]>(row?.itemsGz, []);
+  rememberItems(feed.shop, version, items);
+  return items;
+}
+
+function rememberItems(shop: string, version: number, items: CachedFeedItem[]) {
+  shareIssues(items);
+  itemCache.delete(shop);
+  itemCache.set(shop, { version, items });
+  // Drop the least recently loaded shops until the cache fits (always keep this one).
+  let total = 0;
+  for (const entry of itemCache.values()) total += entry.items.length;
+  for (const key of itemCache.keys()) {
+    if (total <= ITEM_CACHE_MAX_ITEMS || key === shop) break;
+    total -= itemCache.get(key)!.items.length;
+    itemCache.delete(key);
+  }
+}
+
+/**
+ * Most variants have the same few issues. Point identical issue lists at one shared array (and
+ * identical issues at one object) instead of a copy per item: a large catalog's snapshot then
+ * takes a fraction of the memory. The lists are read-only after this.
+ */
+function shareIssues(items: CachedFeedItem[]) {
+  const issues = new Map<string, FeedIssue>();
+  const lists = new Map<string, FeedIssue[]>();
+  for (const item of items) {
+    const key = item.issues.map((i) => `${i.severity}|${i.code}|${i.message}`).join("\n");
+    let list = lists.get(key);
+    if (!list) {
+      list = item.issues.map((i) => {
+        const k = `${i.severity}|${i.code}|${i.message}`;
+        const shared = issues.get(k) ?? i;
+        issues.set(k, shared);
+        return shared;
+      });
+      lists.set(key, list);
+    }
+    item.issues = list;
+  }
+}
+
+/** Feed-level numbers from the item snapshot. Excluded (blocklisted) items don't count. */
+export function summarize(items: CachedFeedItem[]) {
+  const included = items.filter((i) => !i.excluded);
+  const issueCounts = new Map<string, CachedIssueSummary>();
+  let errorCount = 0;
+  let warningCount = 0;
+  let readyCount = 0;
+  let scoreSum = 0;
+
+  for (const item of included) {
+    scoreSum += item.score;
+    if (item.score >= READY_SCORE && item.issues.every((i) => i.severity !== "error")) readyCount++;
+    for (const issue of item.issues) {
+      if (issue.severity === "error") errorCount++;
+      else warningCount++;
+      const row = issueCounts.get(issue.code) ?? {
+        code: issue.code,
+        message: issue.message,
+        severity: issue.severity,
+        count: 0,
+      };
+      row.count++;
+      issueCounts.set(issue.code, row);
+    }
+  }
+
+  const issues = [...issueCounts.values()].sort((a, b) =>
+    a.severity === b.severity ? b.count - a.count : a.severity === "error" ? -1 : 1,
+  );
+
+  return {
+    itemCount: included.length,
+    feedScore: included.length ? Math.round(scoreSum / included.length) : 0,
+    readyPercent: included.length ? Math.round((readyCount / included.length) * 100) : 0,
+    errorCount,
+    warningCount,
+    issues,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Generation (always in the background, never inside a page request)
+// ---------------------------------------------------------------------------
+
+/** Fetch products, run the pipeline, and store stats + gzip snapshot + gzip XML. */
+async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
+  const startedAt = Date.now();
+  const step = (percent: number, label: string) => setProgress(shop, percent, label);
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  // Metaobject values need an optional scope; without it, read the metafield's own value.
+  let mappings = settings.mappings;
+  if (mappings.some((m) => m.metaobjectField)) {
+    const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
+    if (!granted.includes("read_metaobjects")) mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
+  }
+  const [info, { products, truncated }] = await Promise.all([
+    fetchShopInfo(admin),
+    fetchProducts(admin, {
+      mappings,
+      signal,
+      onProgress: (done, total, phase) => {
+        const part = total ? Math.min(done / total, 1) : 0;
+        const of = total ? ` · ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : "";
+        if (phase === "read") step(3 + part * 57, `Reading products from Shopify${of}`);
+        else step(60 + part * 20, `Downloading products${of}`);
+      },
+    }),
+  ]);
+  signal.throwIfAborted();
+  step(82, "Checking products for Google");
+
+  const filter = await excludeNewProducts(feed, settings, products);
+  const blocklist = new Set(filter.excludeProductIds ?? []);
+  const result = buildFeed(
+    products,
+    { shopDomain: info.domain, currency: info.currency, settings },
+    { filter, rules: settings.rulesEnabled ? parseRules(feed.rulesJson) : [] },
+  );
+
+  const compactItems: CachedFeedItem[] = result.checked.map(({ item, score, issues }) => ({
+    id: item.id,
+    productId: item.item_group_id,
+    title: item.title,
+    image: item.image_link || undefined,
+    brand: item.brand,
+    sku: item.mpn,
+    price: item.price,
+    salePrice: item.sale_price,
+    availability: item.availability,
+    gtin: item.gtin,
+    score,
+    issues,
+    excluded: blocklist.has(item.item_group_id) || undefined,
+  }));
+  // Review apps match on SKU or other IDs; only the XML for Google changes, admin screens keep Shopify IDs.
+  const feedItems = applyOverrides(
+    formatFeedIds(
+      result.items.filter((i) => !blocklist.has(i.item_group_id)),
+      settings.integrations,
+      settings.targetCountries[0] ?? "US",
+    ),
+    await readOverrides(feed.id),
+  );
+  const stats = summarize(compactItems);
+  signal.throwIfAborted();
+  step(92, "Saving your feed");
+  // Paused: admin screens refresh, but Google keeps the frozen copy (if there is one).
+  const keepFrozen = settings.paused && (await hasStoredXml(feed.id));
+  const xmlGz = keepFrozen
+    ? undefined
+    : await gzipChunks(googleXmlChunks(feedItems, { title: info.domain, link: `https://${info.domain}` }));
+  const generatedAt = new Date();
+  // Last point to stop: after this the new feed replaces the old one.
+  signal.throwIfAborted();
+
+  await db.feed.update({
+    where: { id: feed.id },
+    data: {
+      lastScore: stats.feedScore,
+      lastProductCount: products.length,
+      lastItemCount: stats.itemCount,
+      lastReadyPercent: stats.readyPercent,
+      lastIssuesJson: JSON.stringify(stats.issues),
+      lastGeneratedAt: generatedAt,
+      itemsGz: gzipJson(compactItems),
+      ...(xmlGz ? { xmlGz } : {}),
+      lastTruncated: truncated,
+      // A product change that arrived while we were reading products isn't in this feed yet.
+      isStale: (lastChange.get(shop) ?? 0) > startedAt,
+    },
+    select: { id: true },
+  });
+  rememberItems(shop, generatedAt.getTime(), compactItems);
+}
+
+/**
+ * "New products start excluded": products created after the merchant chose it go on the
+ * blocklist once. They are remembered, so including one by hand sticks.
+ */
+async function excludeNewProducts(feed: FeedMeta, settings: FeedSettings, products: { id: string; createdAt?: string }[]) {
+  const filter = parseFilter(feed);
+  if (settings.newProducts !== "out" || !settings.optOutSince) return filter;
+
+  const since = Date.parse(settings.optOutSince);
+  const seen = new Set(filter.newProductsSeen ?? []);
+  const fresh = products
+    .filter((p) => p.createdAt && Date.parse(p.createdAt) > since)
+    .map((p) => lastId(p.id))
+    .filter((id) => !seen.has(id));
+  if (fresh.length === 0) return filter;
+
+  // Re-read so a blocklist change made during this sync isn't overwritten.
+  const latest = parseFilter(await getOrCreateFeed(feed.shop));
+  latest.excludeProductIds = [...new Set([...(latest.excludeProductIds ?? []), ...fresh])];
+  latest.newProductsSeen = [...new Set([...(latest.newProductsSeen ?? []), ...fresh])];
+  await db.feed.update({ where: { id: feed.id }, data: { filterJson: JSON.stringify(latest) }, select: { id: true } });
+  return latest;
+}
+
+/** A sync older than this is treated as dead (server restarted mid-sync). */
+const SYNC_TIMEOUT_MS = 15 * 60 * 1000;
+
+export interface SyncProgress {
+  /** 0–99 while running; the sync ending is the 100%. */
+  percent: number;
+  step: string;
+  /** Stop was pressed; the run is winding down. */
+  stopping?: boolean;
+}
+
+/**
+ * Running syncs, their progress and stop handles, per shop. Kept on globalThis so a dev reload
+ * of this module still sees a sync that was already running.
+ */
+type SyncState = {
+  inFlight: Map<string, Promise<void>>;
+  progress: Map<string, SyncProgress>;
+  stops: Map<string, AbortController>;
+  /** Last product webhook per shop (ms). */
+  lastChange: Map<string, number>;
+  changeTimers: Map<string, ReturnType<typeof setTimeout>>;
+};
+const syncState = ((globalThis as { __feedSync?: SyncState }).__feedSync ??= {
+  inFlight: new Map(),
+  progress: new Map(),
+  stops: new Map(),
+  lastChange: new Map(),
+  changeTimers: new Map(),
+});
+syncState.lastChange ??= new Map(); // state created by an older version of this module
+syncState.changeTimers ??= new Map();
+const { inFlight, progress, stops, lastChange, changeTimers } = syncState;
+
+function setProgress(shop: string, percent: number, step: string) {
+  const prev = progress.get(shop);
+  if (prev?.stopping) return; // late updates from the stopped run don't undo "Stopping"
+  progress.set(shop, { percent: Math.max(prev?.percent ?? 0, Math.min(99, Math.round(percent))), step });
+}
+
+/** Progress of the shop's running sync, or null (not syncing, or started by another process). */
+export function getSyncProgress(shop: string): SyncProgress | null {
+  return progress.get(shop) ?? null;
+}
+
+/**
+ * Start a background sync for the shop unless one is already running, and return its promise.
+ * Status is stored on the Feed row so screens can show progress and errors.
+ */
+export function startSync(shop: string): Promise<void> {
+  const running = inFlight.get(shop);
+  if (running) return running;
+
+  const stop = new AbortController();
+  stops.set(shop, stop);
+  const runStartedAt = Date.now();
+  const run = (async () => {
+    await db.feed.update({
+      where: { shop },
+      data: { syncStatus: "syncing", syncError: null, syncStartedAt: new Date() },
+      select: { id: true },
+    });
+    setProgress(shop, 1, "Connecting to Shopify");
+    try {
+      const { admin } = await unauthenticated.admin(shop);
+      await generateFeed(admin, shop, stop.signal);
+      await db.feed.update({ where: { shop }, data: { syncStatus: "idle" }, select: { id: true } });
+    } catch (err) {
+      if (stop.signal.aborted) {
+        // Stopped by the merchant: the previous feed stays as it was.
+        await db.feed
+          .update({ where: { shop }, data: { syncStatus: "stopped", syncError: null }, select: { id: true } })
+          .catch(() => undefined);
+        return;
+      }
+      const message = errorSummary(err);
+      console.error(`[feed] sync failed for ${shop}: ${message}`);
+      await db.feed
+        .update({ where: { shop }, data: { syncStatus: "failed", syncError: message }, select: { id: true } })
+        .catch(() => undefined);
+      throw err;
+    }
+  })().finally(() => {
+    inFlight.delete(shop);
+    progress.delete(shop);
+    stops.delete(shop);
+    // Products changed during this run: schedule the next one so they reach Google.
+    if (!stop.signal.aborted && (lastChange.get(shop) ?? 0) > runStartedAt) {
+      void scheduleChangeSync(shop).catch(() => undefined);
+    }
+  });
+
+  inFlight.set(shop, run);
+  run.catch(() => undefined); // errors are recorded on the Feed row
+  return run;
+}
+
+/**
+ * Stop the shop's running sync. The feed Google reads is left as it was. A "syncing" row with no
+ * running sync here (server restarted) is simply marked stopped.
+ */
+export async function stopSync(shop: string) {
+  const stop = stops.get(shop);
+  if (stop) {
+    progress.set(shop, { percent: progress.get(shop)?.percent ?? 0, step: "Stopping…", stopping: true });
+    stop.abort();
+    return;
+  }
+  await db.feed.updateMany({ where: { shop, syncStatus: "syncing" }, data: { syncStatus: "stopped" } });
+}
+
+/** App uninstalled: stop the running sync and any scheduled one (no session to use anyway). */
+export function stopShopWork(shop: string) {
+  stops.get(shop)?.abort();
+  clearTimeout(changeTimers.get(shop));
+  changeTimers.delete(shop);
+  lastChange.delete(shop);
+}
+
+/** GDPR shop/redact: delete everything stored for the shop, in every table. */
+export async function deleteShopData(shop: string) {
+  stopShopWork(shop);
+  await db.$transaction([
+    db.feedActivity.deleteMany({ where: { shop } }),
+    db.savedView.deleteMany({ where: { shop } }),
+    db.feedback.deleteMany({ where: { shop } }),
+    db.feed.deleteMany({ where: { shop } }),
+    db.session.deleteMany({ where: { shop } }),
+  ]);
+}
+
+function isSyncing(feed: FeedMeta): boolean {
+  if (inFlight.has(feed.shop)) return true;
+  return (
+    feed.syncStatus === "syncing" &&
+    !!feed.syncStartedAt &&
+    Date.now() - feed.syncStartedAt.getTime() < SYNC_TIMEOUT_MS
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Public feed URL
+// ---------------------------------------------------------------------------
+
+/**
+ * How fresh the public feed is kept, per Settings > Sync settings.
+ * maxAgeMs: rebuild after this long anyway. followChanges: product webhooks trigger a rebuild.
+ */
+const REFRESH_RULES = {
+  on_change: { maxAgeMs: 6 * 60 * 60 * 1000, followChanges: true },
+  hourly: { maxAgeMs: 60 * 60 * 1000, followChanges: false },
+  daily: { maxAgeMs: 24 * 60 * 60 * 1000, followChanges: false },
+} as const;
+/** Product webhooks mark the feed stale; still regenerate at most this often. */
+const MIN_REGEN_INTERVAL_MS = 15 * 60 * 1000;
+/** Wait this long after a product change before rebuilding, so bulk edits cause one sync. */
+const CHANGE_DEBOUNCE_MS = 2 * 60 * 1000;
+
+async function readXmlGz(feedId: string) {
+  const row = await db.feed.findUnique({ where: { id: feedId }, select: { xmlGz: true } });
+  return row?.xmlGz ?? null;
+}
+
+async function hasStoredXml(feedId: string) {
+  return (await db.feed.count({ where: { id: feedId, xmlGz: { not: null } } })) > 0;
+}
+
+/**
+ * Gzip XML for the public feed URL. Serves the stored copy while fresh; when old or stale it
+ * serves the stored copy and refreshes in the background. Only waits when there is no copy yet.
+ * While paused, the stored copy is served as is.
+ */
+export async function getFeedXmlGz(feed: FeedMeta): Promise<Uint8Array | null> {
+  const settings = parseFeedSettings(feed.settingsJson);
+  const rule = REFRESH_RULES[settings.refresh];
+  const age = feed.lastGeneratedAt ? Date.now() - feed.lastGeneratedAt.getTime() : Infinity;
+  const staleFromChange = rule.followChanges && feed.isStale && age >= MIN_REGEN_INTERVAL_MS;
+  const fresh = age < rule.maxAgeMs && !staleFromChange;
+  const stored = await readXmlGz(feed.id);
+
+  if (stored && (fresh || settings.paused)) return stored;
+  if (stored) {
+    startSync(feed.shop);
+    return stored;
+  }
+  try {
+    await startSync(feed.shop);
+  } catch {
+    return null;
+  }
+  return readXmlGz(feed.id);
+}
+
+/**
+ * Called by product webhooks. Marks the feed stale and, when the merchant chose "when products
+ * change", rebuilds it a couple of minutes later so Google's next fetch gets fresh data.
+ */
+export async function onProductsChanged(shop: string) {
+  lastChange.set(shop, Date.now());
+  const feed = await db.feed.findUnique({ where: { shop }, select: { id: true } });
+  if (!feed) return;
+  await db.feed.update({ where: { id: feed.id }, data: { isStale: true }, select: { id: true } });
+  await scheduleChangeSync(shop);
+}
+
+/**
+ * One rebuild per burst of changes. The timer is not pushed back by later changes (a store that
+ * edits all day still syncs), waits CHANGE_DEBOUNCE_MS so a bulk edit is one sync, and keeps
+ * MIN_REGEN_INTERVAL_MS between rebuilds (a large catalog takes minutes to read).
+ */
+async function scheduleChangeSync(shop: string) {
+  if (changeTimers.has(shop)) return;
+  const feed = await db.feed.findUnique({ where: { shop }, select: { settingsJson: true, lastGeneratedAt: true } });
+  if (!feed) return;
+  const settings = parseFeedSettings(feed.settingsJson);
+  if (settings.paused || !REFRESH_RULES[settings.refresh].followChanges) return;
+  const nextAllowed = (feed.lastGeneratedAt?.getTime() ?? 0) + MIN_REGEN_INTERVAL_MS;
+  const delay = Math.max(CHANGE_DEBOUNCE_MS, nextAllowed - Date.now());
+  changeTimers.set(
+    shop,
+    setTimeout(() => {
+      changeTimers.delete(shop);
+      startSync(shop);
+    }, delay),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Admin screens
+// ---------------------------------------------------------------------------
+
+/**
+ * Snapshot + stats for admin screens. Never waits for Shopify: when there is no snapshot,
+ * or it predates the current format, it starts a background sync and reports `syncing`.
+ */
+export async function getFeedSummary(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const needsSync = !feed.lastGeneratedAt || feed.lastProductCount === null;
+  if (needsSync && !isSyncing(feed) && feed.syncStatus !== "failed") startSync(shop);
+
+  const compactItems = needsSync ? [] : await loadItems(feed);
+  const issues = JSON.parse(feed.lastIssuesJson || "[]") as CachedIssueSummary[];
+  let errorCount = 0;
+  let warningCount = 0;
+  for (const issue of issues) {
+    if (issue.severity === "error") errorCount += issue.count;
+    else warningCount += issue.count;
+  }
+
+  return {
+    feed,
+    hasSnapshot: !needsSync,
+    syncing: isSyncing(feed) || (needsSync && feed.syncStatus !== "failed"),
+    syncProgress: getSyncProgress(shop),
+    syncStopped: feed.syncStatus === "stopped",
+    syncError: feed.syncStatus === "failed" ? feed.syncError : null,
+    productCount: feed.lastProductCount ?? 0,
+    truncated: feed.lastTruncated,
+    compactItems,
+    itemCount: needsSync ? 0 : (feed.lastItemCount ?? compactItems.length),
+    feedScore: feed.lastScore ?? 0,
+    readyPercent: feed.lastReadyPercent ?? 0,
+    errorCount,
+    warningCount,
+    issues: needsSync ? [] : issues,
+  };
+}
+
+/**
+ * Put products on, or take them off, the blocklist. Updates the snapshot and stats right away
+ * and drops the stored XML so the public feed is rebuilt with the change.
+ */
+export async function setProductsExcluded(shop: string, productIds: string[], excluded: boolean) {
+  const feed = await getOrCreateFeed(shop);
+  const filter = parseFilter(feed);
+  const blocklist = new Set(filter.excludeProductIds ?? []);
+  for (const id of productIds) {
+    if (excluded) blocklist.add(id);
+    else blocklist.delete(id);
+  }
+  filter.excludeProductIds = [...blocklist];
+
+  const items = (await loadItems(feed)).map((item) => ({
+    ...item,
+    excluded: blocklist.has(item.productId) || undefined,
+  }));
+  const stats = summarize(items);
+  const paused = parseFeedSettings(feed.settingsJson).paused;
+
+  await db.feed.update({
+    where: { id: feed.id },
+    data: {
+      filterJson: JSON.stringify(filter),
+      itemsGz: gzipJson(items),
+      lastItemCount: stats.itemCount,
+      lastScore: stats.feedScore,
+      lastReadyPercent: stats.readyPercent,
+      lastIssuesJson: JSON.stringify(stats.issues),
+      ...(paused ? {} : { xmlGz: null }),
+    },
+    select: { id: true },
+  });
+  rememberItems(shop, feed.lastGeneratedAt?.getTime() ?? 0, items);
+  startSync(shop); // rebuild the XML without the excluded products
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+export async function getFeedSettings(shop: string) {
+  return parseFeedSettings((await getOrCreateFeed(shop)).settingsJson);
+}
+
+/** Save feed settings and rebuild the feed with them in the background. */
+export async function saveFeedSettings(shop: string, input: unknown) {
+  const feed = await getOrCreateFeed(shop);
+  const previous = parseFeedSettings(feed.settingsJson);
+  const next = parseFeedSettings(input);
+  // Changed only by their own actions (setFeedPaused, rules and mapping actions).
+  next.paused = previous.paused;
+  next.rulesEnabled = previous.rulesEnabled;
+  next.mappings = previous.mappings;
+  next.blocklist = previous.blocklist;
+  // The opt-out clock starts when the merchant switches to it, not on every save.
+  next.optOutSince =
+    next.newProducts === "out" ? (previous.newProducts === "out" ? previous.optOutSince : undefined) ?? new Date().toISOString() : undefined;
+
+  // AI settings do not change the XML by themselves, so they need no rebuild.
+  const feedChanged = JSON.stringify({ ...previous, ai: null }) !== JSON.stringify({ ...next, ai: null });
+  await db.feed.update({
+    where: { id: feed.id },
+    data: { settingsJson: JSON.stringify(next), ...(feedChanged && !next.paused ? { xmlGz: null } : {}) },
+    select: { id: true },
+  });
+  if (feedChanged) startSync(shop);
+  return next;
+}
+
+/** Pause freezes what Google gets; resume rebuilds the feed right away. */
+export async function setFeedPaused(shop: string, paused: boolean) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  settings.paused = paused;
+  await db.feed.update({
+    where: { id: feed.id },
+    data: { settingsJson: JSON.stringify(settings) },
+    select: { id: true },
+  });
+  if (!paused) startSync(shop);
+}
+
+/** Remove the merchant's product changes: excluded products and feed rules. Settings stay. */
+export async function resetProductChanges(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const filter = parseFilter(feed);
+  const excludedCount = filter.excludeProductIds?.length ?? 0;
+  filter.excludeProductIds = [];
+  const paused = parseFeedSettings(feed.settingsJson).paused;
+  await db.feed.update({
+    where: { id: feed.id },
+    data: { filterJson: JSON.stringify(filter), rulesJson: "[]", ...(paused ? {} : { xmlGz: null }) },
+    select: { id: true },
+  });
+  startSync(shop);
+  return { excludedCount };
+}
+
+/** Light status for Settings (no item snapshot). */
+export async function getFeedStatus(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  const filter = parseFilter(feed);
+  return {
+    feed,
+    settings,
+    syncing: isSyncing(feed),
+    syncProgress: getSyncProgress(shop),
+    syncStopped: feed.syncStatus === "stopped",
+    syncError: feed.syncStatus === "failed" ? feed.syncError : null,
+    lastGeneratedAt: feed.lastGeneratedAt,
+    excludedCount: filter.excludeProductIds?.length ?? 0,
+    rulesCount: (JSON.parse(feed.rulesJson || "[]") as unknown[]).length,
+    rules: parseRules(feed.rulesJson),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Product customization: feed rules and metafield mappings (saved right away, then rebuilt)
+// ---------------------------------------------------------------------------
+
+type Result = { ok: true } | { ok: false; message: string };
+
+async function updateFeed(shop: string, data: { rulesJson?: string; settingsJson?: string }) {
+  const feed = await getOrCreateFeed(shop);
+  const paused = parseFeedSettings(data.settingsJson ?? feed.settingsJson).paused;
+  await db.feed.update({ where: { id: feed.id }, data: { ...data, ...(paused ? {} : { xmlGz: null }) }, select: { id: true } });
+  startSync(shop);
+}
+
+/** Adds a rule, or replaces the one with the same id. */
+export async function saveRule(shop: string, input: unknown): Promise<Result> {
+  const rule = parseRule(input);
+  if (!rule) return { ok: false, message: "Add an action with a value" };
+  const feed = await getOrCreateFeed(shop);
+  const rules = parseRules(feed.rulesJson);
+  const at = rules.findIndex((r) => r.id === rule.id);
+  if (at === -1 && rules.length >= MAX_RULES) return { ok: false, message: `You can have up to ${MAX_RULES} rules` };
+  if (at === -1) rules.push(rule);
+  else rules[at] = rule;
+  await updateFeed(shop, { rulesJson: JSON.stringify(rules) });
+  return { ok: true };
+}
+
+export async function deleteRule(shop: string, id: string) {
+  const feed = await getOrCreateFeed(shop);
+  await updateFeed(shop, { rulesJson: JSON.stringify(parseRules(feed.rulesJson).filter((r) => r.id !== id)) });
+}
+
+export async function setRuleEnabled(shop: string, id: string, enabled: boolean) {
+  const feed = await getOrCreateFeed(shop);
+  const rules = parseRules(feed.rulesJson).map((r) => (r.id === id ? { ...r, enabled } : r));
+  await updateFeed(shop, { rulesJson: JSON.stringify(rules) });
+}
+
+async function updateSettings(shop: string, change: (s: FeedSettings) => void) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  change(settings);
+  await updateFeed(shop, { settingsJson: JSON.stringify(settings) });
+}
+
+export const setRulesEnabled = (shop: string, enabled: boolean) =>
+  updateSettings(shop, (s) => {
+    s.rulesEnabled = enabled;
+  });
+
+/** Adds a metafield mapping, or replaces the one with the same id. One mapping per attribute and owner. */
+export async function saveMapping(shop: string, input: unknown): Promise<Result> {
+  const mapping = parseMapping(input);
+  if (!mapping) return { ok: false, message: "Choose a metafield and an attribute" };
+  const feed = await getOrCreateFeed(shop);
+  const { mappings } = parseFeedSettings(feed.settingsJson);
+  const others = mappings.filter((m) => m.id !== mapping.id);
+  if (others.some((m) => m.attribute === mapping.attribute && m.owner === mapping.owner)) {
+    return { ok: false, message: "That attribute already has a metafield. Edit that one instead." };
+  }
+  if (others.length >= MAX_MAPPINGS) return { ok: false, message: `You can map up to ${MAX_MAPPINGS} metafields` };
+  const at = mappings.findIndex((m) => m.id === mapping.id);
+  await updateSettings(shop, (s) => {
+    s.mappings = at === -1 ? [...mappings, mapping] : mappings.map((m) => (m.id === mapping.id ? mapping : m));
+  });
+  return { ok: true };
+}
+
+export const deleteMapping = (shop: string, id: string) =>
+  updateSettings(shop, (s) => {
+    s.mappings = s.mappings.filter((m) => m.id !== id);
+  });
+
+// ---------------------------------------------------------------------------
+// Power tools: blocklist, import / export
+// ---------------------------------------------------------------------------
+
+export async function saveBlocklistRule(shop: string, input: unknown): Promise<Result> {
+  const feed = await getOrCreateFeed(shop);
+  const { blocklist, targetCountries } = parseFeedSettings(feed.settingsJson);
+  const rule = parseBlocklistRule(input, targetCountries);
+  if (!rule) return { ok: false, message: "Choose at least one country" };
+  const at = blocklist.findIndex((r) => r.id === rule.id);
+  if (at === -1 && blocklist.length >= MAX_BLOCKLIST_RULES) {
+    return { ok: false, message: `You can have up to ${MAX_BLOCKLIST_RULES} blocklist rules` };
+  }
+  await updateSettings(shop, (s) => {
+    s.blocklist = at === -1 ? [...blocklist, rule] : blocklist.map((r) => (r.id === rule.id ? rule : r));
+  });
+  return { ok: true };
+}
+
+export const deleteBlocklistRule = (shop: string, id: string) =>
+  updateSettings(shop, (s) => {
+    s.blocklist = s.blocklist.filter((r) => r.id !== id);
+  });
+
+async function readOverrides(feedId: string): Promise<Overrides> {
+  const row = await db.feed.findUnique({ where: { id: feedId }, select: { overridesGz: true } });
+  return gunzipJson<Overrides>(row?.overridesGz, {});
+}
+
+async function logActivity(shop: string, data: { type: "import" | "export"; name: string; status: string; rows?: number; message?: string }) {
+  await db.feedActivity.create({ data: { shop, ...data, name: data.name.slice(0, 120), message: data.message?.slice(0, 300) } });
+}
+
+/** Imported values per item, merged into earlier imports (a later file wins). */
+export async function importFile(shop: string, name: string, text: string) {
+  const result = readImport(text);
+  if (result.error || result.rows === 0) {
+    const message = result.error ?? "No rows with an id and a value to change.";
+    await logActivity(shop, { type: "import", name, status: "failed", message });
+    return { ok: false as const, message };
+  }
+  const feed = await getOrCreateFeed(shop);
+  // Keep only real changes: re-importing an untouched export must not freeze every value.
+  const currentXml = await readXmlGz(feed.id);
+  // Stream the feed and keep only the imported items (the whole feed can be hundreds of MB).
+  const current = new Map<string, GoogleItem>();
+  if (currentXml) {
+    for await (const item of itemsFromXmlChunks(gunzipChunks(currentXml))) {
+      if (result.overrides[item.id]) current.set(item.id, item);
+    }
+  }
+  const merged = await readOverrides(feed.id);
+  let changed = 0;
+  for (const [id, values] of Object.entries(result.overrides)) {
+    const now = current.get(id);
+    const diff = Object.fromEntries(
+      Object.entries(values).filter(([k, v]) => (merged[id]?.[k] ?? (now ? String(now[k] ?? "") : undefined)) !== v),
+    );
+    if (Object.keys(diff).length === 0) continue;
+    merged[id] = { ...merged[id], ...diff };
+    changed++;
+  }
+  if (changed === 0) {
+    await logActivity(shop, { type: "import", name, status: "completed", rows: 0, message: "No changes" });
+    return { ok: true as const, rows: 0, columns: [], ignored: result.ignored };
+  }
+  const paused = parseFeedSettings(feed.settingsJson).paused;
+  await db.feed.update({
+    where: { id: feed.id },
+    data: { overridesGz: gzipJson(merged), ...(paused ? {} : { xmlGz: null }) },
+    select: { id: true },
+  });
+  startSync(shop);
+  await logActivity(shop, { type: "import", name, status: "completed", rows: changed, message: result.columns.join(", ") });
+  return { ok: true as const, rows: changed, columns: result.columns, ignored: result.ignored };
+}
+
+/** Removes every imported value. */
+export async function clearImports(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  await db.feed.update({ where: { id: feed.id }, data: { overridesGz: null }, select: { id: true } });
+  startSync(shop);
+}
+
+export async function getImportStats(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const overrides = await readOverrides(feed.id);
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const activity = await db.feedActivity.findMany({
+    where: { shop, createdAt: { gte: since } },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, type: true, name: true, status: true, rows: true, message: true, createdAt: true },
+  });
+  return { importedItems: Object.keys(overrides).length, activity };
+}
+
+/**
+ * The feed as CSV: exactly what Google gets (from the stored XML). Returned as a gzip stream,
+ * item by item, so a large feed never sits in memory whole (and transfers ~40x smaller).
+ */
+export async function exportFeedCsv(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const gz = await getFeedXmlGz(feed);
+  const name = `feedsync-products-${new Date().toISOString().slice(0, 10)}.csv`;
+  async function* lines() {
+    yield CSV_HEADER;
+    let rows = 0;
+    if (gz) {
+      for await (const item of itemsFromXmlChunks(gunzipChunks(gz))) {
+        rows++;
+        yield itemCsvLine(item);
+      }
+    }
+    await logActivity(shop, { type: "export", name, status: rows ? "completed" : "failed", rows }).catch(() => undefined);
+  }
+  return { name, gzipBody: gzipStream(lines()) };
+}

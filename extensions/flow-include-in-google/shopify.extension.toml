@@ -1,0 +1,13 @@
+[[extensions]]
+name = "Include in Google feed"
+type = "flow_action"
+handle = "include-in-google-feed"
+uid = "c026bf44-4ff4-f2c0-bb88-0a3b739b1e430533f801"
+description = "Put a product back into your FeedSync Google Shopping feed."
+runtime_url = "/flow/include"
+
+[settings]
+
+  [[settings.fields]]
+  type = "product_reference"
+  required = true

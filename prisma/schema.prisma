@@ -1,0 +1,95 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:dev.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// One feed per shop for now (multi-feed / multi-country comes later).
+model Feed {
+  id               String    @id @default(cuid())
+  shop             String    @unique // myshopify domain
+  token            String    @unique @default(cuid()) // secret in public feed URL
+  filterJson       String    @default("{}") // Filter
+  rulesJson        String    @default("[]") // FeedRule[]
+  settingsJson     String    @default("{}") // FeedSettings (Settings > Feed settings)
+  lastScore        Int?
+  lastProductCount Int?
+  lastItemCount    Int?
+  lastReadyPercent Int?
+  lastIssuesJson   String    @default("[]")
+  lastGeneratedAt  DateTime?
+  itemsGz          Bytes? // gzip JSON of CachedFeedItem[] (admin screens read this)
+  xmlGz            Bytes? // gzip XML served to Google between regenerations
+  overridesGz      Bytes? // gzip JSON of imported values per feed item id (Power tools > Import)
+  syncStatus       String    @default("idle") // idle | syncing | failed
+  syncError        String?
+  syncStartedAt    DateTime?
+  lastTruncated    Boolean   @default(false) // catalog hit the fetch cap; some products missing
+  isStale          Boolean   @default(false) // set by product webhooks; next feed fetch regenerates
+  createdAt        DateTime  @default(now())
+}
+
+// Merchant feedback from the in-app prompt ("good" | "bad" | "dismissed").
+model Feedback {
+  id        String   @id @default(cuid())
+  shop      String
+  rating    String
+  message   String?
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+// Named product-table views ("+ Save view"): stored URL query of filters and sort.
+model SavedView {
+  id        String   @id @default(cuid())
+  shop      String
+  name      String
+  params    String // e.g. "view=blocked&stock=in_stock&sort=price-desc"
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+// Power tools > Import / export history (shown for 7 days).
+model FeedActivity {
+  id        String   @id @default(cuid())
+  shop      String
+  type      String // import | export
+  name      String // file name
+  status    String // completed | failed
+  rows      Int      @default(0)
+  message   String?
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}

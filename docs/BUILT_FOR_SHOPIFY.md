@@ -1,0 +1,56 @@
+# Built for Shopify (BFS) checklist
+
+Source: [Built for Shopify requirements](https://shopify.dev/docs/apps/launch/built-for-shopify/requirements),
+[App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements),
+[App Design Guidelines](https://shopify.dev/docs/apps/design). Re-check the source before
+applying: Shopify changes these (see its BFS changelog).
+
+Status: ✅ met · 🔄 partly · ❌ not yet · 📈 needs live traffic
+
+## 1. Prerequisites
+| Req | What it asks | Status |
+| --- | --- | --- |
+| 1.1.1 | Meets all App Store requirements | ❌ (Phase 4) |
+| 1.1.2 | Partner account in good standing | ✅ assumed |
+| 1.2.1 | 50+ net installs from active shops on paid plans | 📈 |
+| 1.2.2 | 5+ reviews | 📈 |
+| 1.2.3 | Minimum recent app rating | 📈 |
+
+## 2. Performance (admin), 75th percentile, 100+ calls in 28 days
+| Req | Target | Status |
+| --- | --- | --- |
+| 2.1.1 | LCP ≤ 2.5 s | 📈 (design for it: see ENGINEERING.md) |
+| 2.1.2 | CLS ≤ 0.1 | 📈 |
+| 2.1.3 | INP ≤ 200 ms | 📈 |
+| — | Latest App Bridge loaded (needed for Web Vitals collection) | ✅ via `AppProvider` |
+| 2.2 | Storefront: no Lighthouse drop > 10 pts | ✅ (app adds nothing to storefront) |
+
+## 3. Integration with Shopify admin
+| Item | Status |
+| --- | --- |
+| Embedded, latest App Bridge, primary workflows inside admin | ✅ |
+| Sign-up with Shopify credentials only (no separate account) | ✅ |
+| Simplified monitoring / reporting on the homepage | 🔄 (feed health exists; redesign in Phase 1) |
+| Third-party connection settings (Google) kept inside the app | ❌ (Phase 2: Google connect) |
+
+## 4. Design
+| Item | Status |
+| --- | --- |
+| Looks and behaves like the admin: Polaris components, admin buttons, cards, spacing, font, background | 🔄 |
+| No flicker / layout shift while loading | ❌ (skeletons in Phase 1) |
+| Every sub-page has a back button to its parent | ❌ |
+| WCAG 2.1 AA contrast | 🔄 |
+| Mobile-friendly, works in Shopify mobile app | ❌ not tested |
+| Homepage: status, metrics, clear CTAs, onboarding | 🔄 |
+| Contextual save bar for forms | ❌ |
+| No pop-ups or nagging on open; no misleading or high-pressure UI | ✅ |
+
+## App Store basics (must pass before BFS)
+| Item | Status |
+| --- | --- |
+| Mandatory privacy webhooks, working | ✅ |
+| Minimal scopes (`read_products`) | ✅ |
+| No API deprecated within 90 days (`ProductVariant.barcode`, `.image` deprecated in 2026-10) | ❌ |
+| Billing through Shopify | ❌ |
+| Privacy policy, support contact, help docs | ❌ |
+| Review screencast in English, test instructions | ❌ |

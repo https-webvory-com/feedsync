@@ -1,0 +1,13 @@
+[[extensions]]
+name = "Exclude from Google feed"
+type = "flow_action"
+handle = "exclude-from-google-feed"
+uid = "96c201e2-2e60-064d-3233-61d903fa1af5ed86f50f"
+description = "Keep a product out of your FeedSync Google Shopping feed."
+runtime_url = "/flow/exclude"
+
+[settings]
+
+  [[settings.fields]]
+  type = "product_reference"
+  required = true

@@ -1,0 +1,368 @@
+import { useState } from "react";
+import {
+  ACTION_TYPES,
+  CONDITION_FIELDS,
+  CONDITION_OPS,
+  GOOGLE_ATTRIBUTES,
+  MAX_RULES,
+  RULE_TOKENS,
+  describeActions,
+  describeConditions,
+} from "../../lib/feed/customization";
+import type { Action, Condition, FeedRule } from "../../lib/feed/types";
+import { Dropdown } from "../../components/Dropdown";
+import { showModal } from "../../components/BrandButton";
+import { IconTile } from "../../components/ui";
+import { SettingsCard } from "./SettingsCard";
+import { SwitchRow } from "./controls";
+
+const RULE_MODAL_ID = "feed-rule-modal";
+const DELETE_RULE_MODAL_ID = "feed-rule-delete-modal";
+
+const blankRule = (): FeedRule => ({
+  name: "",
+  enabled: true,
+  conditions: [],
+  actions: [{ field: "title", type: "suffix", value: "" }],
+});
+
+/** Starting points for a first rule. */
+const TEMPLATES: { label: string; rule: FeedRule }[] = [
+  {
+    label: "Add brand to the end of titles",
+    rule: { name: "Brand in title", enabled: true, conditions: [], actions: [{ field: "title", type: "suffix", value: "- {brand}" }] },
+  },
+  {
+    label: "Label products under $50",
+    rule: {
+      name: "Budget label",
+      enabled: true,
+      conditions: [{ field: "price", op: "lt", value: "50" }],
+      actions: [{ field: "custom_label_0", type: "set", value: "under-50" }],
+    },
+  },
+  {
+    label: "Set gender for a tag",
+    rule: {
+      name: "Women's products",
+      enabled: true,
+      conditions: [{ field: "tag", op: "contains", value: "women" }],
+      actions: [{ field: "gender", type: "set", value: "female" }],
+    },
+  },
+];
+
+export interface FeedRulesProps {
+  rules: FeedRule[];
+  enabled: boolean;
+  /** What is being sent: "toggle-all", "save", or a rule id being switched/deleted. */
+  pending: string | null;
+  onToggleAll: (enabled: boolean) => void;
+  onToggle: (id: string, enabled: boolean) => void;
+  onSave: (rule: FeedRule) => void;
+  onDelete: (id: string) => void;
+}
+
+/** Settings > Product customization > Feed rules: change feed values with simple if/then rules. */
+export function FeedRules({ rules, enabled, pending, onToggleAll, onToggle, onSave, onDelete }: FeedRulesProps) {
+  const [editing, setEditing] = useState<FeedRule>(blankRule);
+  const [deleting, setDeleting] = useState<FeedRule | null>(null);
+  const full = rules.length >= MAX_RULES;
+
+  return (
+    <div className="fs-settings-form">
+      <SettingsCard
+        id="rules"
+        icon="code"
+        tone="info"
+        heading="Feed rules"
+        description="Change titles, labels and other values for Google without editing Shopify."
+        action={
+          <s-button
+            variant="primary"
+            icon="plus"
+            disabled={full}
+            commandFor={RULE_MODAL_ID}
+            command="--show"
+            onClick={() => setEditing(blankRule())}
+          >
+            Add rule
+          </s-button>
+        }
+      >
+        <SwitchRow
+          label={enabled ? "Rules are on" : "Rules are off"}
+          description={enabled ? "Active rules apply on every sync." : "Your rules are kept but not applied."}
+          icon="bolt"
+          tone="success"
+          checked={enabled}
+          onChange={onToggleAll}
+        />
+      </SettingsCard>
+
+      {rules.length === 0 ? (
+        <SettingsCard id="rule-templates" icon="wand" tone="magic" heading="Start with a common rule" description="Pick one, check it, then save.">
+          <div className="fs-template-list">
+            {TEMPLATES.map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                className="fs-template"
+                onClick={() => {
+                  setEditing(structuredClone(t.rule));
+                  showModal(RULE_MODAL_ID);
+                }}
+              >
+                <IconTile icon="plus" tone="magic" />
+                <span className="fs-template__text">
+                  <span className="fs-template__label">{t.label}</span>
+                  <span className="fs-template__desc">
+                    {describeConditions(t.rule)} → {describeActions(t.rule)}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </SettingsCard>
+      ) : (
+        <div className={`fs-rule-list${enabled ? "" : " fs-rule-list--off"}`}>
+          {rules.map((rule, i) => (
+            <div key={rule.id} className="fs-rule">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={rule.enabled !== false}
+                aria-label={`${rule.enabled !== false ? "Turn off" : "Turn on"} ${rule.name || `rule ${i + 1}`}`}
+                className="fs-switch fs-tone-success"
+                disabled={pending === rule.id}
+                onClick={() => onToggle(rule.id!, rule.enabled === false)}
+              >
+                <span className="fs-switch__knob" />
+              </button>
+              <span className="fs-rule__text">
+                <span className="fs-rule__name">{rule.name || `Rule ${i + 1}`}</span>
+                <span className="fs-rule__desc">
+                  <b>If</b> {describeConditions(rule)} <b>then</b> {describeActions(rule)}
+                </span>
+              </span>
+              <s-button
+                variant="tertiary"
+                icon="edit"
+                accessibilityLabel={`Edit ${rule.name || `rule ${i + 1}`}`}
+                commandFor={RULE_MODAL_ID}
+                command="--show"
+                onClick={() => setEditing(structuredClone(rule))}
+              />
+              <s-button
+                variant="tertiary"
+                tone="critical"
+                icon="delete"
+                accessibilityLabel={`Delete ${rule.name || `rule ${i + 1}`}`}
+                loading={pending === `delete:${rule.id}`}
+                commandFor={DELETE_RULE_MODAL_ID}
+                command="--show"
+                onClick={() => setDeleting(rule)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      <RuleModal rule={editing} onChange={setEditing} saving={pending === "save"} onSave={onSave} />
+
+      <s-modal id={DELETE_RULE_MODAL_ID} heading="Delete this rule?">
+        <s-paragraph>
+          {deleting ? `"${deleting.name || describeActions(deleting)}"` : "This rule"} stops changing your feed. This
+          cannot be undone.
+        </s-paragraph>
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          tone="critical"
+          commandFor={DELETE_RULE_MODAL_ID}
+          command="--hide"
+          onClick={() => deleting?.id && onDelete(deleting.id)}
+        >
+          Delete rule
+        </s-button>
+        <s-button slot="secondary-actions" commandFor={DELETE_RULE_MODAL_ID} command="--hide">
+          Cancel
+        </s-button>
+      </s-modal>
+    </div>
+  );
+}
+
+const needsValue = (op: Condition["op"]) => CONDITION_OPS.find((o) => o.value === op)?.needsValue ?? true;
+
+/** Add / edit a rule: optional conditions ("If"), then one or more actions ("Then"). */
+function RuleModal({
+  rule,
+  onChange,
+  saving,
+  onSave,
+}: {
+  rule: FeedRule;
+  onChange: (rule: FeedRule) => void;
+  saving: boolean;
+  onSave: (rule: FeedRule) => void;
+}) {
+  const setCondition = (i: number, patch: Partial<Condition>) =>
+    onChange({ ...rule, conditions: rule.conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const setAction = (i: number, patch: Partial<Action>) =>
+    onChange({ ...rule, actions: rule.actions.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
+
+  const valid =
+    rule.actions.length > 0 &&
+    rule.actions.every((a) => a.value.trim() !== "") &&
+    rule.conditions.every((c) => !needsValue(c.op) || (c.value ?? "").trim() !== "");
+
+  return (
+    <s-modal id={RULE_MODAL_ID} heading={rule.id ? "Edit rule" : "Add rule"} size="large">
+      <s-stack direction="block" gap="base">
+        <s-text-field
+          label="Rule name"
+          placeholder="For example: Brand in title"
+          value={rule.name}
+          maxLength={80}
+          onInput={(e) => onChange({ ...rule, name: e.currentTarget.value })}
+        />
+
+        <div className="fs-rule-block">
+          <span className="fs-rule-block__title">If</span>
+          {rule.conditions.length === 0 ? (
+            <s-text color="subdued">All products</s-text>
+          ) : (
+            rule.conditions.map((c, i) => (
+              <div key={i} className="fs-rule-row">
+                <Dropdown
+                  label="Field"
+                  labelHidden
+                  value={c.field}
+                  options={CONDITION_FIELDS.map((f) => ({ value: f.value, label: f.label }))}
+                  onChange={(field) => setCondition(i, { field })}
+                />
+                <Dropdown
+                  label="Condition"
+                  labelHidden
+                  searchable={false}
+                  value={c.op}
+                  options={CONDITION_OPS.map((o) => ({ value: o.value, label: o.label }))}
+                  onChange={(op) => setCondition(i, { op: op as Condition["op"], value: needsValue(op as Condition["op"]) ? (c.value ?? "") : undefined })}
+                />
+                {needsValue(c.op) ? (
+                  <s-text-field
+                    label="Value"
+                    labelAccessibilityVisibility="exclusive"
+                    value={c.value ?? ""}
+                    onInput={(e) => setCondition(i, { value: e.currentTarget.value })}
+                  />
+                ) : (
+                  <span />
+                )}
+                <s-button
+                  variant="tertiary"
+                  icon="x"
+                  accessibilityLabel="Remove condition"
+                  onClick={() => onChange({ ...rule, conditions: rule.conditions.filter((_, j) => j !== i) })}
+                />
+              </div>
+            ))
+          )}
+          {rule.conditions.length < 5 && (
+            <span>
+              <s-button
+                variant="tertiary"
+                icon="plus"
+                onClick={() => onChange({ ...rule, conditions: [...rule.conditions, { field: "title", op: "contains", value: "" }] })}
+              >
+                {rule.conditions.length ? "And another condition" : "Only some products"}
+              </s-button>
+            </span>
+          )}
+        </div>
+
+        <div className="fs-rule-block">
+          <span className="fs-rule-block__title">Then</span>
+          {rule.actions.map((a, i) => (
+            <div key={i} className="fs-rule-row">
+              <Dropdown
+                label="Action"
+                labelHidden
+                searchable={false}
+                value={a.type === "template" ? "set" : a.type}
+                options={ACTION_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+                onChange={(type) => setAction(i, { type: type as Action["type"] })}
+              />
+              <Dropdown
+                label="Attribute"
+                labelHidden
+                value={a.field}
+                options={GOOGLE_ATTRIBUTES.map((g) => ({ value: g.value, label: g.label }))}
+                onChange={(field) => setAction(i, { field })}
+              />
+              <s-text-field
+                label="Value"
+                labelAccessibilityVisibility="exclusive"
+                placeholder="Text, or {brand}"
+                value={a.value}
+                onInput={(e) => setAction(i, { value: e.currentTarget.value })}
+              />
+              {rule.actions.length > 1 ? (
+                <s-button
+                  variant="tertiary"
+                  icon="x"
+                  accessibilityLabel="Remove action"
+                  onClick={() => onChange({ ...rule, actions: rule.actions.filter((_, j) => j !== i) })}
+                />
+              ) : (
+                <span />
+              )}
+            </div>
+          ))}
+          <div className="fs-token-row">
+            <s-text color="subdued">Insert a value:</s-text>
+            {RULE_TOKENS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className="fs-token"
+                onClick={() => {
+                  const last = rule.actions.length - 1;
+                  setAction(last, { value: `${rule.actions[last].value}{${t}}` });
+                }}
+              >
+                {`{${t}}`}
+              </button>
+            ))}
+          </div>
+          {rule.actions.length < 5 && (
+            <span>
+              <s-button
+                variant="tertiary"
+                icon="plus"
+                onClick={() => onChange({ ...rule, actions: [...rule.actions, { field: "custom_label_0", type: "set", value: "" }] })}
+              >
+                Another action
+              </s-button>
+            </span>
+          )}
+        </div>
+      </s-stack>
+      <s-button
+        slot="primary-action"
+        variant="primary"
+        disabled={!valid}
+        loading={saving}
+        commandFor={RULE_MODAL_ID}
+        command="--hide"
+        onClick={() => onSave(rule)}
+      >
+        Save rule
+      </s-button>
+      <s-button slot="secondary-actions" commandFor={RULE_MODAL_ID} command="--hide">
+        Cancel
+      </s-button>
+    </s-modal>
+  );
+}
