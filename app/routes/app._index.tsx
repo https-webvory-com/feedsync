@@ -8,6 +8,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import { publicOrigin } from "../lib/channels.server";
 import { getFeedSummary, startSync, stopSync } from "../lib/feed.server";
 import { saveFeedback, shouldAskFeedback } from "../lib/feedback.server";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
@@ -43,7 +44,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     truncated: summary.truncated,
     lastSynced: timeAgo(summary.feed.lastGeneratedAt),
     topIssues: summary.issues.slice(0, 5),
-    feedUrl: `${new URL(request.url).origin}/feeds/${summary.feed.token}.xml`,
+    feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     askFeedback,
   };
 };

@@ -13,6 +13,7 @@ import {
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import { publicOrigin } from "../lib/channels.server";
 import {
   getFeedSummary,
   setProductsExcluded,
@@ -66,7 +67,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       count,
     })),
     currency: firstPrice.split(" ")[1] ?? null,
-    feedUrl: `${url.origin}/feeds/${summary.feed.token}.xml`,
+    feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     lastSynced: timeAgo(summary.feed.lastGeneratedAt),
     ...queryItems(summary.compactItems, query),
   };

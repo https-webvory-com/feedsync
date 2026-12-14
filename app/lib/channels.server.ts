@@ -1,0 +1,303 @@
+import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
+import db from "../db.server";
+import {
+  CHANNEL_IDS,
+  CSV_HEADER,
+  MAX_CUSTOM_FEEDS,
+  XML_FOOTER,
+  channelIds,
+  feedCountries,
+  formatFeedIds,
+  itemCsvLine,
+  itemXml,
+  itemsFromXml,
+  parseChannelSettings,
+  parseCustomFeed,
+  parseFeedSettings,
+  withChannelUtm,
+  type ChannelId,
+  type ChannelSettings,
+  type CachedFeedItem,
+  type FeedFormat,
+  type FeedSettings,
+  type GoogleItem,
+  type RawIds,
+} from "./feed";
+import { getFeedXmlGz, getOrCreateFeed, loadItems, startSync, type FeedMeta } from "./feed.server";
+import { gunzipChunks, gunzipStream, gzipStream } from "./gzip.server";
+
+/**
+ * Marketplaces (Channels page): per-channel and custom feeds. Each one is the stored Google feed,
+ * rewritten item by item as it is sent (UTM tags, ID format), so no extra copy is stored and a
+ * channel feed is always exactly as fresh as the Google one.
+ */
+
+export type FeedTarget = { kind: "channel"; id: ChannelId } | { kind: "custom"; id: string };
+
+const targetKey = (t: FeedTarget) => (t.kind === "channel" ? t.id : `custom:${t.id}`);
+
+/**
+ * Origin for public feed URLs. Behind a tunnel or proxy the request arrives as plain http, so use the
+ * app URL Shopify knows (SHOPIFY_APP_URL), and always https: Merchant Center and others expect it.
+ */
+export function publicOrigin(request: Request): string {
+  const configured = process.env.SHOPIFY_APP_URL;
+  const origin = configured ? new URL(configured).origin : new URL(request.url).origin;
+  return origin.replace(/^http:\/\/(?!localhost|127\.0\.0\.1)/, "https://");
+}
+
+/** Public URL of a channel or custom feed for one country. Google's first country is the plain URL. */
+export function feedUrl(origin: string, token: string, t: FeedTarget, country: string, targets: string[], format: FeedFormat = "xml") {
+  const params = new URLSearchParams();
+  if (t.kind === "channel" && t.id !== "google") params.set("channel", t.id);
+  if (t.kind === "custom") params.set("feed", t.id);
+  if (!(t.kind === "channel" && t.id === "google" && country === targets[0])) params.set("country", country);
+  const query = params.toString();
+  return `${origin}/feeds/${token}.${format}${query ? `?${query}` : ""}`;
+}
+
+// ---------------------------------------------------------------------------
+// Serving
+// ---------------------------------------------------------------------------
+
+/** Shopify IDs by the item ID the stored Google feed carries (the reverse of formatFeedIds). */
+const rawIdCache = new WeakMap<CachedFeedItem[], { key: string; map: Map<string, RawIds> }>();
+
+async function rawIdMap(feed: FeedMeta, settings: FeedSettings): Promise<Map<string, RawIds>> {
+  const items = await loadItems(feed);
+  const country = settings.targetCountries[0] ?? "US";
+  const key = `${settings.integrations.itemId}|${settings.integrations.groupId}|${country}`;
+  const hit = rawIdCache.get(items);
+  if (hit?.key === key) return hit.map;
+
+  const kept = items.filter((i) => !i.excluded);
+  const formatted = formatFeedIds(
+    kept.map((i) => ({ id: i.id, item_group_id: i.productId, mpn: i.sku, gtin: i.gtin }) as GoogleItem),
+    settings.integrations,
+    country,
+  );
+  const map = new Map<string, RawIds>();
+  formatted.forEach((f, i) => {
+    const raw = kept[i];
+    map.set(f.id, { variantId: raw.id, productId: raw.productId, sku: raw.sku, gtin: raw.gtin });
+  });
+  rawIdCache.set(items, { key, map });
+  return map;
+}
+
+const isPlain = (cfg: ChannelSettings) =>
+  cfg.itemId === "same" && cfg.groupId === "same" && !cfg.utm.source && !cfg.utm.medium && !cfg.utm.campaign;
+
+async function* rewrite(
+  gz: Uint8Array,
+  cfg: ChannelSettings,
+  country: string,
+  format: FeedFormat,
+  raw: Map<string, RawIds> | undefined,
+): AsyncGenerator<string> {
+  const used = new Set<string>();
+  const out = (item: GoogleItem) => {
+    const ids = channelIds(item, raw?.get(item.id), cfg, country, used);
+    const next = { ...item, ...ids, link: withChannelUtm(item.link, cfg.utm) };
+    return format === "csv" ? itemCsvLine(next) : itemXml(next);
+  };
+
+  if (format === "csv") yield CSV_HEADER;
+  let header: string | null = null;
+  let buffer = "";
+  for await (const chunk of gunzipChunks(gz)) {
+    buffer += chunk;
+    if (header === null) {
+      const start = buffer.indexOf("<item>");
+      if (start === -1) continue;
+      header = buffer.slice(0, start);
+      buffer = buffer.slice(start);
+      if (format === "xml") yield header;
+    }
+    const end = buffer.lastIndexOf("</item>");
+    if (end === -1) continue;
+    const cut = end + "</item>".length;
+    for (const item of itemsFromXml(buffer.slice(0, cut))) yield out(item);
+    buffer = buffer.slice(cut);
+  }
+  // No items: send the stored document's header and footer as they are.
+  if (format === "xml") yield header === null ? buffer.slice(0, buffer.indexOf("</channel>")) : "";
+  if (format === "xml") yield XML_FOOTER;
+}
+
+/** Text chunks as a plain byte stream. */
+const textStream = (chunks: AsyncIterable<string>) =>
+  Readable.toWeb(Readable.from(chunks, { objectMode: false })) as ReadableStream<Uint8Array>;
+
+/**
+ * Loader for the public feed URLs: /feeds/<token>.xml (Google), ?channel=<id>, ?feed=<custom id>,
+ * &country=<code>; /feeds/<token>.csv for CSV custom feeds.
+ */
+export async function serveFeed(request: Request, token: string, ext: FeedFormat): Promise<Response> {
+  const row = await db.feed.findUnique({ where: { token }, select: { shop: true } });
+  if (!row) return new Response("Not found", { status: 404 });
+  // After uninstall the shop has no session; stop serving its catalog.
+  if ((await db.session.count({ where: { shop: row.shop } })) === 0) {
+    return new Response("Feed no longer available", { status: 410 });
+  }
+
+  const url = new URL(request.url);
+  const feed = await getOrCreateFeed(row.shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  const channelParam = url.searchParams.get("channel");
+  const customParam = url.searchParams.get("feed");
+
+  let target: FeedTarget;
+  let cfg: ChannelSettings;
+  let format: FeedFormat = "xml";
+  if (customParam) {
+    const custom = settings.customFeeds.find((f) => f.id === customParam);
+    if (!custom) return new Response("Not found", { status: 404 });
+    target = { kind: "custom", id: custom.id };
+    cfg = custom;
+    format = custom.format;
+  } else {
+    const id = (channelParam ?? "google") as ChannelId;
+    if (!CHANNEL_IDS.includes(id)) return new Response("Not found", { status: 404 });
+    target = { kind: "channel", id };
+    cfg = settings.channels[id];
+    // Google is always on: its plain URL is the one most merchants already use.
+    if (id !== "google" && !cfg.enabled) return new Response("This feed is turned off in FeedSync", { status: 410 });
+  }
+  if (format !== ext) return new Response("Not found", { status: 404 });
+
+  const countries = feedCountries(cfg, settings.targetCountries);
+  const country = url.searchParams.get("country")?.toUpperCase() ?? countries[0];
+  if (!countries.includes(country)) return new Response("Not found", { status: 404 });
+
+  const xmlGz = await getFeedXmlGz(feed);
+  if (!xmlGz) {
+    return new Response("Feed is being prepared, try again in a few minutes", {
+      status: 503,
+      headers: { "Retry-After": "300" },
+    });
+  }
+  recordFeedFetch(row.shop, targetKey(target)).catch(() => undefined);
+
+  const headers = new Headers({
+    "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/xml; charset=utf-8",
+    "Cache-Control": "public, max-age=900",
+    Vary: "Accept-Encoding",
+  });
+  if (url.searchParams.has("download")) {
+    const name = `${target.kind === "custom" ? "custom" : target.id}-${country.toLowerCase()}.${format}`;
+    headers.set("Content-Disposition", `attachment; filename="${name}"`);
+  }
+  const gzipOk = /\bgzip\b/.test(request.headers.get("Accept-Encoding") ?? "");
+
+  if (format === "xml" && isPlain(cfg)) {
+    // Same as the Google feed: send the stored bytes.
+    if (gzipOk) {
+      headers.set("Content-Encoding", "gzip");
+      return new Response(new Uint8Array(xmlGz), { headers });
+    }
+    return new Response(gunzipStream(xmlGz), { headers });
+  }
+
+  const needIds = cfg.itemId !== "same" || cfg.groupId !== "same";
+  const raw = needIds ? await rawIdMap(feed, settings) : undefined;
+  const chunks = rewrite(xmlGz, cfg, country, format, raw);
+  if (gzipOk) {
+    headers.set("Content-Encoding", "gzip");
+    return new Response(gzipStream(chunks), { headers });
+  }
+  return new Response(textStream(chunks), { headers });
+}
+
+// ---------------------------------------------------------------------------
+// Fetch log: when each platform last read its feed (FeedActivity, type "fetch")
+// ---------------------------------------------------------------------------
+
+const FETCH_LOG_EVERY_MS = 10 * 60 * 1000;
+const lastLogged = new Map<string, number>();
+
+export async function recordFeedFetch(shop: string, key: string) {
+  const mapKey = `${shop}|${key}`;
+  const now = Date.now();
+  if (now - (lastLogged.get(mapKey) ?? 0) < FETCH_LOG_EVERY_MS) return;
+  lastLogged.set(mapKey, now);
+  const existing = await db.feedActivity.findFirst({ where: { shop, type: "fetch", name: key }, select: { id: true } });
+  if (existing) {
+    await db.feedActivity.update({ where: { id: existing.id }, data: { createdAt: new Date(now) }, select: { id: true } });
+  } else {
+    await db.feedActivity.create({ data: { shop, type: "fetch", name: key, status: "completed" }, select: { id: true } });
+  }
+}
+
+/** Last fetch time per channel id or "custom:<id>". */
+export async function getFeedFetches(shop: string): Promise<Record<string, string>> {
+  const rows = await db.feedActivity.findMany({ where: { shop, type: "fetch" }, select: { name: true, createdAt: true } });
+  return Object.fromEntries(rows.map((r) => [r.name, r.createdAt.toISOString()]));
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+// ---------------------------------------------------------------------------
+
+async function updateSettings(shop: string, change: (s: FeedSettings) => void) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  change(settings);
+  await db.feed.update({ where: { id: feed.id }, data: { settingsJson: JSON.stringify(settings) }, select: { id: true } });
+  return settings;
+}
+
+export async function saveChannel(shop: string, id: string, input: unknown) {
+  if (!CHANNEL_IDS.includes(id as ChannelId)) return { ok: false as const, message: "Unknown channel" };
+  await updateSettings(shop, (s) => {
+    const next = parseChannelSettings(input, s.channels[id as ChannelId], s.targetCountries);
+    if (id === "google") next.enabled = true;
+    s.channels[id as ChannelId] = next;
+  });
+  return { ok: true as const, message: "Channel saved" };
+}
+
+export async function setChannelEnabled(shop: string, id: string, enabled: boolean) {
+  if (!CHANNEL_IDS.includes(id as ChannelId) || id === "google") return;
+  await updateSettings(shop, (s) => {
+    s.channels[id as ChannelId].enabled = enabled;
+  });
+}
+
+export async function saveCustomFeed(shop: string, input: unknown) {
+  const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  let result: { ok: boolean; message: string } = { ok: true, message: "Custom feed saved" };
+  await updateSettings(shop, (s) => {
+    const isNew = !raw.id;
+    if (isNew && s.customFeeds.length >= MAX_CUSTOM_FEEDS) {
+      result = { ok: false, message: `You can have up to ${MAX_CUSTOM_FEEDS} custom feeds` };
+      return;
+    }
+    const id = isNew ? randomBytes(8).toString("hex") : String(raw.id);
+    const feed = parseCustomFeed({ ...raw, id, updatedAt: new Date().toISOString() }, s.targetCountries);
+    if (!feed) {
+      result = { ok: false, message: "Give the feed a name" };
+      return;
+    }
+    const at = s.customFeeds.findIndex((f) => f.id === id);
+    if (at === -1 && !isNew) {
+      result = { ok: false, message: "That feed no longer exists" };
+      return;
+    }
+    if (at === -1) s.customFeeds.push(feed);
+    else s.customFeeds[at] = feed;
+    result = { ok: true, message: isNew ? "Custom feed created" : "Custom feed saved" };
+  });
+  return result;
+}
+
+export async function deleteCustomFeed(shop: string, id: string) {
+  await updateSettings(shop, (s) => {
+    s.customFeeds = s.customFeeds.filter((f) => f.id !== id);
+  });
+  await db.feedActivity.deleteMany({ where: { shop, type: "fetch", name: `custom:${id}` } });
+}
+
+/** "Sync" on a feed: rebuild the shared Google feed (every channel feed reads it). */
+export const syncFeeds = (shop: string) => startSync(shop);

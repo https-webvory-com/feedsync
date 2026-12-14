@@ -3,6 +3,7 @@ import { SyncProgressBar, type SyncProgressValue } from "../../components/sync";
 import { SettingsCard } from "./SettingsCard";
 
 const RESET_MODAL_ID = "reset-product-changes-modal";
+const NEW_URL_MODAL_ID = "new-feed-url-modal";
 
 export interface FeedActionsProps {
   syncing: boolean;
@@ -12,7 +13,9 @@ export interface FeedActionsProps {
   excludedCount: number;
   rulesCount: number;
   /** Which action is being sent, if any. */
-  pending: "sync" | "stop_sync" | "pause" | "resume" | "reset" | null;
+  pending: "sync" | "stop_sync" | "pause" | "resume" | "reset" | "new_url" | null;
+  feedUrl: string;
+  onNewUrl: () => void;
   onSync: () => void;
   onStop: () => void;
   onPause: (paused: boolean) => void;
@@ -87,6 +90,46 @@ export function FeedActions(p: FeedActionsProps) {
           </s-button>
         }
       />
+
+      <SettingsCard
+        id="new-url"
+        icon="key"
+        tone="warning"
+        heading="New feed URL"
+        description="Shared a feed URL by mistake? Make new ones; the old URLs stop working right away."
+        action={
+          <s-button icon="refresh" loading={p.pending === "new_url"} commandFor={NEW_URL_MODAL_ID} command="--show">
+            Make new URL
+          </s-button>
+        }
+      >
+        <code className="fs-ch-url__code">{p.feedUrl}</code>
+      </SettingsCard>
+
+      <s-modal id={NEW_URL_MODAL_ID} heading="Make a new feed URL?">
+        <s-stack direction="block" gap="base">
+          <s-paragraph>
+            Every feed gets a new secret URL: Google, every channel and every custom feed. The current URLs stop working
+            right away, so products stop updating until you add the new ones.
+          </s-paragraph>
+          <s-banner tone="warning">
+            Right after this, paste the new URL in Merchant Center and in each channel you use (Channels shows them all).
+          </s-banner>
+        </s-stack>
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          tone="critical"
+          commandFor={NEW_URL_MODAL_ID}
+          command="--hide"
+          onClick={p.onNewUrl}
+        >
+          Make new URL
+        </s-button>
+        <s-button slot="secondary-actions" commandFor={NEW_URL_MODAL_ID} command="--hide">
+          Cancel
+        </s-button>
+      </s-modal>
 
       <s-modal id={RESET_MODAL_ID} heading="Reset product changes?">
         <s-paragraph>

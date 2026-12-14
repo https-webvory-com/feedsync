@@ -101,6 +101,14 @@ Every page route uses `<s-page heading="...">` with:
 Screens are designed from scratch, one at a time (ROADMAP Phase 1).
 - `/app` — **Home** ✅ new design: health ring hero, KPI cards, Top fixes, Get listed on Google guide
 - `/app/products` — **Products** ✅ new design (colourful status cards)
+- `/app/channels` — **Channels** ✅ marketplace cards (`.fs-ch-*`: letter-mark tiles, country chips,
+  URL rows), channel page with save bar and sticky setup steps, custom feeds list with modals
+- `/app/products/:id` — **Product detail** ✅ ring + status bar header, What to fix rows, variant list +
+  Google preview + attribute table (`.fs-pd-*`)
+- `/app/help` — **Help** ✅ search + topic chips, collapsible topics (`.fs-help-*`), answers with
+  steps and an in-app link, Ask us modal. Nav order: Home, Products, Analytics, Channels, Settings, Help
+- `/app/analytics` — **Analytics** ✅ Google performance (locked until connected) + feed insights cards
+  (`.fs-an-*` styles: inner cards with border-only hover, price bars with hover/focus readout)
 - Rules, Feed setup — to be designed
 
 ## Small rules (2026-12-11)

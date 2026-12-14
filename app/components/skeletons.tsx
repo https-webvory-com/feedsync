@@ -228,12 +228,86 @@ export function SettingsSkeleton() {
   );
 }
 
+export function ProductDetailSkeleton() {
+  return (
+    <SkPage heading="Product">
+      <SkCard>
+        <div className="fs-sk-row">
+          <Sk w={260} h={320} />
+          <div className="fs-sk-col" style={{ gap: 10 }}>
+            <Sk w="55%" h={20} />
+            <Sk w="35%" />
+            <Sk w="80%" h={10} />
+            <Sk w="60%" />
+          </div>
+        </div>
+      </SkCard>
+      <SkCard>
+        <Sk w="14%" h={14} />
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="fs-sk-row fs-sk-line">
+            <Sk w={32} h={32} />
+            <div className="fs-sk-col">
+              <Sk w={`${50 - i * 8}%`} h={13} />
+              <Sk w="40%" />
+            </div>
+          </div>
+        ))}
+      </SkCard>
+      <SkCard>
+        <div className="fs-sk-row" style={{ alignItems: "flex-start" }}>
+          <div className="fs-sk-col" style={{ maxWidth: 280 }}>
+            {Array.from({ length: 6 }, (_, i) => (
+              <Sk key={i} h={32} />
+            ))}
+          </div>
+          <div className="fs-sk-col">
+            <Sk h={110} />
+            {Array.from({ length: 6 }, (_, i) => (
+              <Sk key={i} h={18} />
+            ))}
+          </div>
+        </div>
+      </SkCard>
+    </SkPage>
+  );
+}
+
+export function AnalyticsSkeleton() {
+  return (
+    <SkPage heading="Analytics">
+      <SkCard>
+        <Sk w="18%" h={14} />
+        <div className="fs-sk-row">
+          <Sk w={200} h={32} />
+          <Sk w={280} h={32} />
+        </div>
+        <SkStatGrid />
+        <div className="fs-sk-grid">
+          <Sk h={200} />
+          <Sk h={200} />
+        </div>
+      </SkCard>
+      <SkCard>
+        <Sk w="12%" h={14} />
+        <div className="fs-sk-grid">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Sk key={i} h={260} />
+          ))}
+        </div>
+      </SkCard>
+    </SkPage>
+  );
+}
+
 /** Skeleton for a route path, or null when the page has none (it then keeps the old page). */
 export function skeletonFor(pathname: string): ReactNode {
   const path = pathname.replace(/\/+$/, "");
   if (path === "/app") return <HomeSkeleton />;
   if (path === "/app/products") return <ProductsSkeleton />;
   if (path === "/app/settings") return <SettingsSkeleton />;
+  if (path === "/app/analytics") return <AnalyticsSkeleton />;
+  if (/^\/app\/products\/\d+$/.test(path)) return <ProductDetailSkeleton />;
   return null;
 }
 

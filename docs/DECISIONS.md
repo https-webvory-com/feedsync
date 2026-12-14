@@ -119,3 +119,34 @@ Newest first. Each entry: date, decision, why.
   everything that reads it (feed URL, export, import) streams.
 - **2026-12-11 — Change-driven syncs: fixed window, 15 min apart.** A full catalog read takes minutes
   on big stores; batching keeps Shopify load and server cost flat while changes still arrive quickly.
+- **2026-12-11 — Merchant API v1 only.** Content API for Shopping is sunset; no fallback to it.
+- **2026-12-11 — Google tokens encrypted at rest, sign-in in a pop-up.** Google pages can't load in
+  the admin iframe; the refresh token is the one long-lived secret we hold for a merchant.
+- **2026-12-14 — Google sign-in / Merchant Center work on hold until the app is live.** Owner's call:
+  it needs a reachable redirect URL. Code (section 30) stays uncommitted as is; resume only when the
+  owner says the app is live. Product statuses from Google (reports:search) wait with it.
+- **2026-12-14 — Analytics shows our own feed data now, Google data later.** Google metrics need the
+  Merchant Center connection (on hold), so those cards show "—" with a connect prompt; the page is
+  still useful today through feed insights computed from the snapshot (no extra API calls).
+- **2026-12-14 — Feature ideas reuse the Feedback table** (`rating = "idea"`). No new model or
+  migration; ideas are excluded from the "should we ask for feedback" check.
+- **2026-12-14 — Channel feeds are rewritten on the fly from the Google feed, not stored.** One sync
+  serves every marketplace; storage stays one copy; channel feeds can never be staler than Google's.
+  Cost: big catalogs take seconds per fetch, which is fine for daily scheduled fetches.
+- **2026-12-14 — No orders-per-channel count yet.** It needs the `read_orders` scope (BFS asks for
+  minimal scopes); per-channel UTM tags let Shopify's own reports show the sales meanwhile.
+- **2026-12-14 — Google channel is always on.** Its plain URL is the one merchants already gave Merchant
+  Center; pausing stays in Settings.
+- **2026-12-14 — Platform logos from Simple Icons (CC0), self-hosted.** Logos only name the platform a
+  feed is for. Microsoft Bing has no free logo, so it uses a letter mark rather than a copied asset.
+- **2026-12-14 — Help answers live in code (`features/help/faq.ts`) and say only what the app does
+  today.** Kept next to the features so they change together; no external help center yet.
+- **2026-12-14 — Product detail reads the product live from Shopify.** One small query is quicker than
+  scanning a large stored feed, and the page shows what the next sync sends (rules and settings changed
+  since the last sync already apply).
+- **2026-12-14 — One secret per shop for every feed URL.** Regenerating replaces Google, channel and
+  custom feed URLs together; simpler to explain and no URL is left behind on the old secret.
+- **2026-12-14 — Variant barcode and image come from a second, parallel bulk query.** Bulk queries
+  can't nest connections under variants; running both at once kept sync time down (197 s vs 264 s).
+- **2026-12-14 — Rule preview uses a 50-product live sample, not the whole catalog.** Fast enough to
+  update while typing (~50 ms after the first call) and says plainly that it is a sample.

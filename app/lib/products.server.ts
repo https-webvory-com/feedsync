@@ -37,17 +37,36 @@ const PRODUCT_FIELDS = `id
         seo { title description }
         category { id }`;
 
+/** Variant fields every query reads. Barcode and image come separately (see below). */
 const VARIANT_FIELDS = `id
             sku
-            barcode
             price
             compareAtPrice
             availableForSale
-            selectedOptions { name value }
-            image { url }`;
+            selectedOptions { name value }`;
+
+/**
+ * Barcode and image through `barcodes` and `media` (ProductVariant.barcode / .image are deprecated
+ * in 2026-10). Paged and single-product queries add them here; a Bulk Operation can't nest these
+ * connections under variants, so it reads them in a second bulk query (VARIANT_EXTRAS_BULK).
+ */
+const VARIANT_EXTRAS = `barcodes(first: 1) { nodes { value } }
+            media(first: 1) { nodes { ... on MediaImage { image { url } } } }`;
+
+const VARIANT_EXTRAS_BULK = `{
+  productVariants {
+    edges {
+      node {
+        id
+        barcodes { edges { node { value } } }
+        media { edges { node { ... on MediaImage { id image { url } } } } }
+      }
+    }
+  }
+}`;
 
 /** Product query with the merchant's mapped metafields added to products and variants. */
-function productsQuery(mappings: MetafieldMapping[]) {
+export function productsQuery(mappings: MetafieldMapping[]) {
   const product = ownerSelections(mappings, "product");
   const variant = ownerSelections(mappings, "variant");
   // Every metafield adds query cost per product (and per variant), so fetch fewer products per page.
@@ -65,6 +84,7 @@ function productsQuery(mappings: MetafieldMapping[]) {
           pageInfo { hasNextPage }
           nodes {
             ${VARIANT_FIELDS}
+            ${VARIANT_EXTRAS}
             ${variant}
           }
         }
@@ -126,12 +146,13 @@ const SHOP_QUERY = `#graphql
 interface GraphqlVariant {
   id: string;
   sku: string | null;
-  barcode: string | null;
   price: string;
   compareAtPrice: string | null;
   availableForSale: boolean;
   selectedOptions: { name: string; value: string }[];
-  image: { url: string } | null;
+  /** Paged / single queries only; bulk fills barcode and image from VARIANT_EXTRAS_BULK. */
+  barcodes?: { nodes: { value: string | null }[] };
+  media?: { nodes: { image?: { url: string } | null }[] };
 }
 
 interface GraphqlProduct {
@@ -274,22 +295,21 @@ const wait = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", done, { once: true });
   });
 
-async function fetchProductsBulk(
+/** Starts a Bulk Operation and waits for it; returns the JSONL URL (null when nothing matched). */
+async function runBulk(
   admin: AdminClient,
-  mappings: MetafieldMapping[],
-  total: number,
-  onProgress?: FetchProgress,
+  query: string,
   signal?: AbortSignal,
-): Promise<FetchProductsResult> {
+  onCount?: (count: number) => void,
+): Promise<string | null> {
   const run = await runQuery<{
     bulkOperationRunQuery: { bulkOperation: { id: string } | null; userErrors: { message: string }[] };
-  }>(admin, BULK_RUN, { query: bulkProductsQuery(mappings) });
+  }>(admin, BULK_RUN, { query });
   const op = run.bulkOperationRunQuery.bulkOperation;
   if (!op) throw new Error(run.bulkOperationRunQuery.userErrors.map((e) => e.message).join("; ") || "bulk run refused");
 
   // Poll quickly at first (small runs finish in seconds), then every 5 seconds.
   const started = Date.now();
-  let status: BulkStatus;
   for (let attempt = 1; ; attempt++) {
     await wait(Math.min(attempt * 1000, 5000), signal);
     if (signal?.aborted) {
@@ -297,23 +317,76 @@ async function fetchProductsBulk(
       await runQuery(admin, BULK_CANCEL, { id: op.id }).catch(() => undefined);
       signal.throwIfAborted();
     }
-    status = (await runQuery<{ bulkOperation: BulkStatus }>(admin, BULK_STATUS, { id: op.id })).bulkOperation;
-    if (status.status === "COMPLETED") break;
-    onProgress?.(Number(status.rootObjectCount) || 0, total, "read");
+    const status = (await runQuery<{ bulkOperation: BulkStatus }>(admin, BULK_STATUS, { id: op.id })).bulkOperation;
+    if (status.status === "COMPLETED") return status.url;
+    onCount?.(Number(status.rootObjectCount) || 0);
     if (status.status !== "CREATED" && status.status !== "RUNNING") {
       throw new Error(`bulk run ${status.status.toLowerCase()}${status.errorCode ? ` (${status.errorCode})` : ""}`);
     }
     if (Date.now() - started > BULK_MAX_WAIT_MS) throw new Error("bulk run took too long");
   }
+}
 
-  // No url means the query matched nothing.
-  if (!status.url) return { products: [], truncated: false };
-  const res = await fetch(status.url, { signal });
+async function download(url: string, signal?: AbortSignal) {
+  const res = await fetch(url, { signal });
   if (!res.ok || !res.body) throw new Error(`bulk download failed (${res.status})`);
-  const products = await productsFromJsonl(readLines(res.body), mappings, (done) =>
+  return readLines(res.body);
+}
+
+/**
+ * Products and their variants' barcode + image, as two Bulk Operations run side by side (Shopify
+ * allows several at once). The second exists because those fields are connections now, and bulk
+ * queries can't nest connections under variants.
+ */
+async function fetchProductsBulk(
+  admin: AdminClient,
+  mappings: MetafieldMapping[],
+  total: number,
+  onProgress?: FetchProgress,
+  signal?: AbortSignal,
+): Promise<FetchProductsResult> {
+  const [productsUrl, extrasUrl] = await Promise.all([
+    runBulk(admin, bulkProductsQuery(mappings), signal, (n) => onProgress?.(n, total, "read")),
+    runBulk(admin, VARIANT_EXTRAS_BULK, signal),
+  ]);
+  // No url means the query matched nothing.
+  if (!productsUrl) return { products: [], truncated: false };
+  const extras = extrasUrl ? await variantExtrasFromJsonl(await download(extrasUrl, signal)) : new Map<string, VariantExtras>();
+  const products = await productsFromJsonl(await download(productsUrl, signal), mappings, (done) =>
     onProgress?.(done, total, "download"),
   );
+  for (const p of products) {
+    for (const v of p.variants) {
+      const x = extras.get(v.id);
+      v.barcode = x?.barcode ?? null;
+      v.image = x?.image ?? null;
+    }
+  }
   return { products, truncated: false };
+}
+
+export interface VariantExtras {
+  barcode?: string;
+  image?: string;
+}
+
+/**
+ * Barcode and first image per variant from the VARIANT_EXTRAS_BULK JSONL: variant lines, then child
+ * lines with `__parentId` (a barcode has `value`, a media image has `image`). First one of each wins.
+ */
+export async function variantExtrasFromJsonl(lines: AsyncIterable<string> | Iterable<string>) {
+  const out = new Map<string, VariantExtras>();
+  for await (const line of lines) {
+    if (!line.trim()) continue;
+    const row = JSON.parse(line) as BulkLine;
+    if (!row.__parentId) continue;
+    const x = out.get(row.__parentId) ?? {};
+    if (typeof row.value === "string" && row.value && !x.barcode) x.barcode = row.value;
+    const url = (row.image as { url?: string } | null | undefined)?.url;
+    if (url && !x.image) x.image = url;
+    if (x.barcode || x.image) out.set(row.__parentId, x);
+  }
+  return out;
 }
 
 /** Splits a streamed body into lines without holding the whole (often 100 MB+) file as one string. */
@@ -397,12 +470,12 @@ function toVariant(v: GraphqlVariant, mappings: MetafieldMapping[]): ShopifyProd
   return {
     id: v.id,
     sku: v.sku,
-    barcode: v.barcode,
+    barcode: v.barcodes?.nodes.find((b) => b.value)?.value ?? null,
     price: v.price,
     compareAtPrice: v.compareAtPrice,
     availableForSale: v.availableForSale,
     selectedOptions: v.selectedOptions,
-    image: v.image?.url ?? null,
+    image: v.media?.nodes.find((m) => m.image?.url)?.image?.url ?? null,
     metafields: mappedValues(v as unknown as Record<string, unknown>, mappings, "variant"),
   };
 }
@@ -562,4 +635,58 @@ export async function fetchAccountShop(admin: AdminClient) {
     myshopifyDomain: s.myshopifyDomain,
     plan: s.plan.partnerDevelopment ? "Development store" : s.plan.publicDisplayName,
   };
+}
+
+// ---------------------------------------------------------------------------
+// One product (product detail page)
+// ---------------------------------------------------------------------------
+
+function productQuery(mappings: MetafieldMapping[]) {
+  return `#graphql
+  query FeedProduct($id: ID!) {
+    product(id: $id) {
+      ${PRODUCT_FIELDS}
+      media(first: ${MAX_IMAGES}) { nodes { ... on MediaImage { image { url } } } }
+      collections(first: 10) { nodes { handle } }
+      ${ownerSelections(mappings, "product")}
+      variants(first: ${VARIANTS_PER_PRODUCT}) {
+        pageInfo { hasNextPage }
+        nodes {
+          ${VARIANT_FIELDS}
+          ${VARIANT_EXTRAS}
+          ${ownerSelections(mappings, "variant")}
+        }
+      }
+    }
+  }`;
+}
+
+/** One product with the same fields a sync reads, or null when it doesn't exist. */
+export async function fetchProductById(
+  admin: AdminClient,
+  productId: string,
+  mappings: MetafieldMapping[] = [],
+): Promise<ShopifyProduct | null> {
+  const data = await runQuery<{ product: GraphqlProduct | null }>(admin, productQuery(mappings), {
+    id: `gid://shopify/Product/${productId}`,
+  });
+  const p = data.product;
+  if (!p) return null;
+  return {
+    ...baseProduct(p, mappings),
+    images: p.media.nodes.map((m) => m.image?.url).filter((u): u is string => !!u),
+    collections: p.collections.nodes.map((c) => c.handle),
+    variants: p.variants.nodes.slice(0, VARIANTS_PER_PRODUCT).map((v) => toVariant(v, mappings)),
+  };
+}
+
+/** The first page of active products (up to 50, fewer with metafields): a sample for rule previews. */
+export async function fetchProductSample(admin: AdminClient, mappings: MetafieldMapping[] = []): Promise<ShopifyProduct[]> {
+  const data = await runQuery<{ products: { nodes: GraphqlProduct[] } }>(admin, productsQuery(mappings), { cursor: null });
+  return data.products.nodes.map((p) => ({
+    ...baseProduct(p, mappings),
+    images: p.media.nodes.map((m) => m.image?.url).filter((u): u is string => !!u),
+    collections: p.collections.nodes.map((c) => c.handle),
+    variants: p.variants.nodes.slice(0, VARIANTS_PER_PRODUCT).map((v) => toVariant(v, mappings)),
+  }));
 }

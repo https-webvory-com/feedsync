@@ -281,9 +281,7 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                         size="small"
                       />
                       <s-stack direction="block" gap="small-300">
-                        <s-link
-                          href={`shopify://admin/products/${item.productId}`}
-                        >
+                        <s-link href={`/app/products/${item.productId}`}>
                           {item.title}
                         </s-link>
                         <s-text color="subdued">

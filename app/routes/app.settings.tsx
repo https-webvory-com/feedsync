@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData, useLocation, useNavigation, useRevalidator, useSearchParams } from "react-router";
 import { SettingsPanelSkeleton } from "../components/skeletons";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { SaveBar, useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
+import { publicOrigin } from "../lib/channels.server";
 import {
   clearImports,
   deleteBlocklistRule,
@@ -15,9 +16,12 @@ import {
   deleteRule,
   getFeedStatus,
   resetProductChanges,
+  regenerateFeedToken,
   saveFeedSettings,
   saveMapping,
   saveRule,
+  previewRule,
+  type RulePreview,
   setFeedPaused,
   setRuleEnabled,
   setRulesEnabled,
@@ -37,6 +41,16 @@ import { ITEM_ID_FORMATS } from "../lib/feed/integrations";
 import { timeAgo } from "../lib/format";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { useSyncPolling } from "../components/sync";
+import {
+  disconnectGoogle,
+  getGoogleConnection,
+  googleConfigured,
+  GoogleError,
+  listMerchantAccounts,
+  type MerchantAccount,
+  selectMerchantAccount,
+  startGoogleSignIn,
+} from "../lib/google.server";
 import { StatCard, StatGrid, type Tone } from "../components/ui";
 import {
   AccountSettings,
@@ -189,9 +203,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     rules: status.rules,
     imports: tabParam === "power" && pageParam === "import" ? await getImportStats(session.shop) : null,
     accountShop: tabParam === "account" ? await fetchAccountShop(admin).catch(() => null) : null,
+    google:
+      tabParam === "account"
+        ? { configured: googleConfigured(), connection: await getGoogleConnection(session.shop).catch(() => null) }
+        : null,
     metaobjectsAllowed,
     currency,
-    feedUrl: `${url.origin}/feeds/${status.feed.token}.xml`,
+    feedUrl: `${publicOrigin(request)}/feeds/${status.feed.token}.xml`,
   };
 };
 
@@ -201,6 +219,7 @@ const MESSAGES = {
   pause: "Feed paused",
   resume: "Feed resumed. Updating it now",
   reset: "Product changes reset. Updating your feed",
+  new_url: "New feed URL made. Add it to Google and your channels",
   rule_save: "Rule saved. Updating your feed",
   rule_delete: "Rule deleted. Updating your feed",
   rule_toggle: "Rule updated. Updating your feed",
@@ -210,14 +229,19 @@ const MESSAGES = {
   blocklist_save: "Blocklist rule saved. Updating your feed",
   blocklist_delete: "Blocklist rule deleted. Updating your feed",
   imports_clear: "Imported values removed. Updating your feed",
+  google_select: "Merchant Center account saved",
+  google_disconnect: "Google account disconnected",
 } as const;
 
 type ActionResult = {
   ok: boolean;
   message?: string;
+  preview?: RulePreview;
   sources?: MetafieldSource[];
   description?: string;
   blocklistSources?: BlocklistSources;
+  googleUrl?: string;
+  merchantAccounts?: MerchantAccount[];
 };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
@@ -227,6 +251,15 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
   const json = () => JSON.parse(String(form.get("data") ?? "null")) as unknown;
   const id = String(form.get("id") ?? "");
   try {
+    if (intent === "google_connect") {
+      return { ok: true, googleUrl: await startGoogleSignIn(session.shop) };
+    }
+    if (intent === "google_accounts") {
+      const merchantAccounts = await listMerchantAccounts(session.shop);
+      return merchantAccounts.length
+        ? { ok: true, merchantAccounts }
+        : { ok: false, merchantAccounts, message: "This Google account has no Merchant Center account yet." };
+    }
     if (intent === "metafield_sources") {
       const granted = await scopes.query().then((s) => s.granted).catch(() => [] as string[]);
       const sources = await fetchMetafieldSources(admin, METAOBJECT_SCOPES.every((x) => granted.includes(x)));
@@ -253,6 +286,9 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
         ? { ok: true, description }
         : { ok: false, message: "Your store has no description yet. Add one in Online Store > Preferences." };
     }
+    if (intent === "rule_preview") {
+      return await previewRule(admin, session.shop, json());
+    }
     if (intent === "rule_save" || intent === "mapping_save") {
       const result = intent === "rule_save" ? await saveRule(session.shop, json()) : await saveMapping(session.shop, json());
       if (!result.ok) return result;
@@ -269,6 +305,10 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       if (!result.ok) return result;
     } else if (intent === "blocklist_delete") {
       await deleteBlocklistRule(session.shop, id);
+    } else if (intent === "google_select") {
+      await selectMerchantAccount(session.shop, id);
+    } else if (intent === "google_disconnect") {
+      await disconnectGoogle(session.shop);
     } else if (intent === "imports_clear") {
       await clearImports(session.shop);
     } else if (intent === "save") {
@@ -281,10 +321,15 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       await setFeedPaused(session.shop, intent === "pause");
     } else if (intent === "reset") {
       await resetProductChanges(session.shop);
+    } else if (intent === "new_url") {
+      await regenerateFeedToken(session.shop);
     } else {
       return { ok: false, message: "Unknown action" };
     }
-  } catch {
+  } catch (err) {
+    // Google's own explanations (expired access, registration pending…) are worth showing as is.
+    if (err instanceof GoogleError) return { ok: false, message: err.message };
+    console.error(`[settings] ${intent} failed:`, err);
     return { ok: false, message: "Something went wrong. Try again." };
   }
   return { ok: true, message: MESSAGES[intent as keyof typeof MESSAGES] };
@@ -366,6 +411,54 @@ export default function SettingsPage() {
   }, [lookup.state, lookup.data, shopify]);
 
   const revalidator = useRevalidator();
+
+  // Google sign-in runs in a pop-up (Google can't be shown inside the admin's frame). The window
+  // is opened on the click itself, so pop-up blockers allow it, then pointed at Google's URL.
+  const google = useFetcher<typeof action>();
+  const googleIntent = google.state !== "idle" ? String(google.formData?.get("intent")) : null;
+  const googlePopup = useRef<Window | null>(null);
+  const [merchantAccounts, setMerchantAccounts] = useState<MerchantAccount[] | null>(null);
+  const [googleSeen, setGoogleSeen] = useState<ActionResult | undefined>(undefined);
+  if (google.state === "idle" && google.data && google.data !== googleSeen) {
+    setGoogleSeen(google.data);
+    if (google.data.merchantAccounts) setMerchantAccounts(google.data.merchantAccounts);
+  }
+  const connectGoogle = () => {
+    const popup = window.open("", "feedsync-google", "popup,width=520,height=680");
+    if (!popup) {
+      shopify.toast.show("Allow pop-ups for this page to sign in with Google", { isError: true });
+      return;
+    }
+    popup.document.title = "Opening Google…";
+    popup.document.body.textContent = "Opening Google…";
+    googlePopup.current = popup;
+    google.submit({ intent: "google_connect" }, { method: "post" });
+  };
+  const loadMerchantAccounts = () => google.submit({ intent: "google_accounts" }, { method: "post" });
+  useEffect(() => {
+    if (google.state !== "idle" || !google.data) return;
+    const popup = googlePopup.current;
+    if (google.data.googleUrl && popup && !popup.closed) {
+      popup.location.href = google.data.googleUrl;
+    } else if (popup && !google.data.ok) {
+      popup.close();
+    }
+    if (google.data.googleUrl) googlePopup.current = null;
+    if (google.data.message) shopify.toast.show(google.data.message, { isError: !google.data.ok });
+  }, [google.state, google.data, shopify]);
+  // The pop-up reports back from /google/callback: reload, then list the Merchant Center accounts.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; ok?: boolean; message?: string } | null;
+      if (data?.type !== "feedsync:google") return;
+      shopify.toast.show(data.message ?? "Google sign-in finished", { isError: !data.ok });
+      revalidator.revalidate();
+      if (data.ok) setMerchantAccounts(null);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [revalidator, shopify]);
+
   const [exporting, setExporting] = useState(false);
   // App Bridge adds the session token to same-origin fetches, so the CSV route is authenticated.
   const exportCsv = async () => {
@@ -432,7 +525,7 @@ export default function SettingsPage() {
   const rules = d.rules.map((r) => (intent === "rule_toggle" && r.id === sentId ? { ...r, enabled: fetcher.formData?.get("enabled") === "true" } : r));
 
   const actionPending =
-    intent === "sync" || intent === "stop_sync" || intent === "pause" || intent === "resume" || intent === "reset"
+    intent === "sync" || intent === "stop_sync" || intent === "pause" || intent === "resume" || intent === "reset" || intent === "new_url"
       ? intent
       : null;
 
@@ -745,7 +838,28 @@ export default function SettingsPage() {
               (pending ? (
                 <SettingsPanelSkeleton />
               ) : (
-                <AccountSettings shop={d.accountShop} feedUrl={d.feedUrl} onCopyFeedUrl={copyFeedUrl} />
+                <AccountSettings
+                  shop={d.accountShop}
+                  feedUrl={d.feedUrl}
+                  onCopyFeedUrl={copyFeedUrl}
+                  google={
+                    d.google && {
+                      configured: d.google.configured,
+                      connection: d.google.connection,
+                      accounts: merchantAccounts,
+                      pending:
+                        googleIntent === "google_connect" || googleIntent === "google_accounts"
+                          ? googleIntent
+                          : intent === "google_select" || intent === "google_disconnect"
+                            ? intent
+                            : null,
+                      onConnect: connectGoogle,
+                      onLoadAccounts: loadMerchantAccounts,
+                      onSelect: (id) => send({ intent: "google_select", id }),
+                      onDisconnect: () => send({ intent: "google_disconnect" }),
+                    }
+                  }
+                />
               ))}
             {accountPage === "billing" && <BillingSettings />}
           </div>
@@ -771,6 +885,8 @@ export default function SettingsPage() {
                 onStop={() => send({ intent: "stop_sync" })}
                 onPause={(paused) => send({ intent: paused ? "pause" : "resume" })}
                 onReset={() => send({ intent: "reset" })}
+                feedUrl={d.feedUrl}
+                onNewUrl={() => send({ intent: "new_url" })}
               />
             )}
             {page === "shipping" && <ShippingSettings value={draft} onChange={change} />}

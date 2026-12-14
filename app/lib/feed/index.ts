@@ -8,10 +8,11 @@ export * from "./settings.js";
 export * from "./customization.js";
 export * from "./integrations.js";
 export * from "./powertools.js";
+export * from "./channels.js";
 export { mapProduct, lastId } from "./mapper.js";
-export { applyRules } from "./rules.js";
+export { applyRules, ruleMatches } from "./rules.js";
 export { checkItem, READY_SCORE } from "./health.js";
-export { googleXmlChunks, toGoogleXml, toTsv } from "./xml.js";
+export { googleXmlChunks, toGoogleXml, toTsv, xmlHeader, itemXml, XML_FOOTER } from "./xml.js";
 
 /** Full pipeline: products -> filtered variants -> rules -> health-checked items. */
 export function buildFeed(

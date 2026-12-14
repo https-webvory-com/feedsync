@@ -484,3 +484,224 @@ Test store after the full sync: 213,575 items, XML **659.5 MB** (15.4 MB gzip), 
   encrypts stored Google tokens; must be the same on the live host). Shopify values are commented out:
   the CLI sets them in dev, the live host sets them. `.env.example` lists every variable (no values)
   and is not git-ignored.
+
+---
+
+## 29. Code on GitHub (2026-12-11)
+- Repo: https://github.com/https-webvory-com/feedsync (branch `main`), first commit on top of the
+  repo's README commit (no force push). 219 files; checked before commit: no `.env`, no SQLite
+  database (it holds shop access tokens), no keys. `shopify.app.all-in-one-multipixels.toml` (another
+  app's config) left out via `.git/info/exclude`.
+- Open points: `.github/` still has the Shopify template's workflows (CLA, issue bots) that may run
+  and fail on this repo; `package-lock.json` is git-ignored (commit it for repeatable deploys).
+
+---
+
+## 30. Google sign-in + Merchant Center account (2026-12-11)
+- `lib/google.server.ts`: OAuth web flow (scopes openid, email, profile, `auth/content`; offline +
+  consent so a refresh token always comes back), refresh token stored **AES-256-GCM encrypted**
+  (`GOOGLE_TOKEN_KEY`), access tokens in memory only, revoke on disconnect.
+- Merchant API **v1** (Content API for Shopping was sunset 2026-08-18): `GET accounts/v1/accounts`
+  lists the user's Merchant Center accounts; choosing one reads it, and if Google says the Cloud
+  project isn't registered yet, calls `developerRegistration:registerGcp` once (needs an admin of
+  that account; the owner's first sign-in does it) and asks to retry after ~5 min if still pending.
+- Flow: Settings > Account > "Sign in with Google" opens a pop-up on the click (no pop-up block),
+  server returns Google's URL with a one-time `state` (`GoogleOAuthState`, 10 min) → Google →
+  `/google/callback` (`routes/google.callback.tsx`) saves `GoogleConnection` and posts a message to
+  the app, which reloads and offers "Choose account" (Dropdown) / Change / Disconnect.
+- Migration `20261211170000_google_connection`. GDPR shop/redact deletes both tables; uninstall
+  revokes the Google token.
+- Verified: typecheck, lint, Polaris; 9 checks (auth URL, state saved / single use / replay refused,
+  Google's real token endpoint answers a fake code with our "expired" message, not-connected error).
+- Not yet tested end to end: needs a reachable `GOOGLE_REDIRECT_URI` (live domain or ngrok).
+- Next: product statuses from `reports/v1 ... reports:search` (product_view) on Home/Products.
+
+---
+
+## 31. Google work on hold (2026-12-14)
+- Owner put Google sign-in + Merchant Center (section 30) and Google product statuses on hold until
+  feedsync.webvory.com is live. Live check 2026-12-14: DNS points to 177.7.59.175, but HTTP gives 502
+  and HTTPS serves another site's certificate (fc.dtlamarketing.com), so the app is not running there.
+
+---
+
+## 32. Analytics page (2026-12-14)
+New nav item **Analytics** (`/app/analytics`, `routes/app.analytics.tsx`, `features/analytics/`). Competitor's
+analytics page used for what it shows only; layout and copy are ours (dashboard look).
+- **Google performance** (needs Google, so no numbers yet, never faked): period (7/30/90 days) and
+  country (target countries, flags) dropdowns kept in the URL; KPI cards Impressions, Clicks, CTR,
+  Conversions show "—"; Trend card and Top products card each have an Impressions / Clicks /
+  Conversions switch and a "Connect Google" prompt over a faint placeholder. When Google is live, fill
+  these from Merchant API `reports:search` using the period and country filters.
+- **Your feed** (real data, `feedInsights()` in `features/analytics/insights.ts`, one pass, cached per snapshot):
+  - Product details: % of variants with image, description, brand, GTIN/MPN, Google category, color,
+    size, gender, age group; weakest first; a row opens Products filtered by that issue.
+  - Top problems: Errors / Warnings / From Google (locked) tabs; rows open Products filtered.
+  - Prices and stock: price-range bars (round steps, up to 8 ranges + "and up" above the 95th
+    percentile; hover or keyboard focus reads out the count), stock bar linking to Products, on-sale
+    count with average discount, typical (median) price.
+  - Brands: top 5 by variants with share, link to variants with no brand.
+- **What's new** (3 static lines in `NewsCard.tsx`, update on each release) and **Suggest a feature**
+  (modal → `Feedback` row with rating `idea`; ideas don't silence the Home feedback prompt).
+- Skeleton `AnalyticsSkeleton` in `components/skeletons.tsx`.
+- Test store snapshot: 213,575 variants in 163–181 ms first time, then cached. Shows gender and age
+  group missing on 213,350 variants, 95% have a Google category, 211,466 variants out of stock.
+- Verified: typecheck, lint, build; insights run against the real snapshot and sample prices.
+  Polaris validation via the Shopify dev MCP not done (server failed to connect this session);
+  only components already used elsewhere in the app. Visual check in the dev store still to do.
+- Fix (same day, owner: blank gaps between cards): "Your feed" is now two columns that end level
+  (left: Product details + Brands; right: Top problems + Prices and stock); the last card in each
+  column grows and the price chart takes the spare height. Rows compacted, labels wrap instead of
+  cutting off. Price axis shows each range's lower edge ("200", "1.6k+"); the readout names the
+  busiest range until a bar is hovered. Top problems shows 5 rows. Verified: typecheck, lint, build.
+
+---
+
+## 33. Channels (marketplaces) + custom feeds (2026-12-14)
+New nav item **Channels**. Competitor's Marketplaces / channel settings / Custom feeds screens used for
+what they do only; layout, wording and logos are ours (letter marks on tone tiles, no third-party logos).
+- `/app/channels` (`routes/app.channels._index.tsx`): summary cards (channels on, variants per feed,
+  feeds updated, last read by a platform) and a card per marketplace: Google, Facebook & Instagram,
+  Microsoft Bing, Pinterest, TikTok, Snapchat, X, plus Custom feeds. Each shows On/Off and when the
+  platform last read its feed.
+- `/app/channels/:id` (`routes/app.channels.$id.tsx`): on/off switch (Google always on), country chips
+  (one URL per country, from the target countries), feed URLs with copy + download, UTM tracking,
+  item ID / group ID format ("Same as Google" default, variant, Shopify style, product+variant, SKU,
+  barcode), and setup steps with a link to the platform. Contextual save bar.
+- `/app/channels/custom` (`routes/app.channels.custom.tsx`): up to 20 named custom feeds, XML or CSV,
+  each with countries, UTM and IDs; add / edit in a modal, Feed URLs modal (copy, download, Sync now),
+  delete with confirm.
+- **How the feeds work** (`lib/channels.server.ts`): every channel and custom feed is the stored Google
+  feed rewritten item by item while it is sent (UTM tags on the link, ID format), gzip when the client
+  accepts it. Nothing extra is stored and every feed is as fresh as the Google one. A channel left
+  on "Same as Google" with empty UTM gets the stored bytes directly. Original Shopify IDs for ID
+  rewriting come from the snapshot (reverse of `formatFeedIds`, cached per snapshot).
+- URLs: `/feeds/<token>.xml` (Google, unchanged), `?channel=<id>`, `?feed=<custom id>`, `&country=<code>`,
+  `&download=1`; `/feeds/<token>.csv?feed=<id>` for CSV (`routes/feeds.$token[.]csv.tsx`). Off channel →
+  410, unknown feed or country → 404.
+- **Last read:** each fetch is logged as `FeedActivity` type `fetch`, name = channel id or `custom:<id>`
+  (one row per feed, updated at most every 10 min). Power tools' history now lists only import/export.
+- Settings: `channels` (per channel) and `customFeeds` in `Feed.settingsJson` (`lib/feed/channels.ts`),
+  kept by the Settings save bar like mappings and blocklist. No migration.
+- `lib/feed/xml.ts` split into `xmlHeader`, `itemXml`, `XML_FOOTER` (same output).
+- Not done: orders per channel (needs `read_orders` scope; Shopify's UTM reports cover it for now),
+  custom field mapping (rename/choose columns) for custom feeds, per-channel currency or language.
+- Verified: typecheck, lint, build; live requests on the dev server: Google URL 200, channel off 410,
+  Meta with Shopify-style IDs + UTM tags, CSV custom feed, bad country 404 (test settings restored and
+  test fetch rows removed afterwards). Visual check in the dev store still to do.
+- Fix (same day, owner): real platform logos on channel tiles and the channel page. Google, Meta,
+  Pinterest, TikTok, Snapchat and X from Simple Icons 16.41.0 (CC0), self-hosted in `public/logos/`
+  with brand colours (`LICENSE.txt` there); Snapchat on its yellow tile. Microsoft Bing has no free
+  logo (Microsoft had it removed from Simple Icons), so it keeps a teal "b" mark; custom feeds keep "+".
+  Channel page: setup steps moved to a full-width card under the header (3 steps side by side), the
+  other cards run full width below, so there is no blank right column. Verified: typecheck, lint, build.
+
+- Fix 2 (same day, owner: channel page looked broken): cards shrank to their content (a leftover
+  `align-items: start`); now every card is full width. Product IDs use two dropdowns (Item ID, Group ID,
+  each option with an example) instead of nine option cards, with an "Example" preview of the IDs;
+  UTM fields show a live preview of the product link. UTM and Product IDs sit side by side at equal
+  height (stack on narrow screens). Custom feed modal uses the same controls. Verified: typecheck, lint, build.
+
+- Check (same day, owner asked if everything works): 20 end-to-end checks against the real server
+  functions and the dev server, all pass: channel on/off (410 when off), save (UTM, IDs, countries),
+  feed carries the new IDs and UTM tags, download link, Google can't be turned off, unknown channel
+  refused, custom feed create / edit (CSV → XML) / empty-name refused / delete (URL then 404), CSV URL
+  only on .csv, fetch logged for "last read". Settings restored and test rows removed afterwards.
+  Not testable from the terminal: clicks in the admin (copy to clipboard, save bar, modals).
+- Fix: feed URLs were built from the request origin, which is plain http behind the tunnel/proxy.
+  `publicOrigin()` (lib/channels.server.ts) uses SHOPIFY_APP_URL and forces https; used on Home,
+  Products, Settings, Channels and Custom feeds.
+
+---
+
+## 34. Help page (2026-12-14)
+New nav item **Help** (last, after Settings): `routes/app.help.tsx`, content in `features/help/faq.ts`.
+- 49 answers in 9 topics: Getting started, Products and feed health, Fixing common problems, Feed
+  settings, Rules/metafields/AI, Channels and custom feeds, Analytics, Google Merchant Center, Account
+  data and billing. Every answer is checked against the code (statuses and score maths, sync timing,
+  value precedence Shopify → metafields → rules → import, brand = Vendor, color/size from options).
+  Features not live yet are described as such (AI early access, multi-currency/language saved only,
+  Google connection coming soon, no orders per channel).
+- Search across questions, answers and steps (all words must match, result count), topic chips, topics
+  open/close, answers open inline with numbered steps and a link to the screen they describe;
+  "no results" state with Ask us.
+- "Still stuck?" card: Ask us (modal → `Feedback` row rating `question`, not counted as a feedback
+  answer) and Suggest a feature.
+- Rule: when a feature changes, update its answer in `faq.ts` in the same change.
+- Open: no support email or chat yet (owner to decide); questions are only stored in the Feedback table.
+- Verified: typecheck, lint, build. Visual check in the dev store still to do.
+- Redesign (same day, owner: top looked crowded): centred hero (icon, "How can we help?", one line,
+  search), "Browse by topic" tiles (icon, title, answer count; click to select, again to clear),
+  one answers panel below: Popular questions by default (6 picked in `POPULAR`), the chosen topic, or
+  search results with a topic tag; one answer open at a time; Clear search / Back to popular. Topic
+  chips and the per-topic accordions are gone, so topics appear once. Verified: typecheck, lint, build.
+
+---
+
+## 35. Product detail page (2026-12-14)
+`/app/products/<product id>` (`routes/app.products_.$productId.tsx`; the `_` keeps it out of the
+Products layout). Product names on Products now open it; "Edit in Shopify" is on the page.
+- Data: `getProductDetail()` (feed.server.ts) reads the product fresh from Shopify
+  (`fetchProductById`, same fields and mapped metafields as a sync) and runs it through the same
+  pipeline: filters, rules (when on), ID format, imported values. So the page shows what the next sync
+  sends, not the last snapshot. Tested on the dev store: 0.9 s, 6 variants, score and issues equal to
+  the snapshot; unknown product → 404.
+- Header: health ring (ready %), headline ("2 of 6 variants are blocked" / "can rank higher" / ready),
+  thumbnail, vendor · type · variants · average score, status bar, collections. Banners for a
+  non-active product and for an excluded one. Actions: Edit in Shopify, Exclude / Include.
+- What to fix: each problem once, errors first, "N of M variants", a one-line fix
+  (`features/products/issueHelp.ts`) and a link to the setting that fixes it.
+- Variants: list on the left (status dot, color / size, price, score; sticky, scrolls) and on the right
+  a Google listing preview plus every attribute Google gets; key attributes first, "Show all", problem
+  rows highlighted with the fix as a tooltip. One-variant products skip the list.
+- Skeleton `ProductDetailSkeleton`. Help: new answer "How do I see everything about one product?".
+- Verified: typecheck, lint, build; live run against the dev store. Visual check in the admin still to do.
+
+---
+
+## 36. New feed URL (regenerate) (2026-12-14)
+- Settings > Feed actions > **New feed URL** card (current URL shown, "Make new URL" with a confirm
+  modal that says every feed gets a new URL and the old ones stop at once).
+- `regenerateFeedToken()` (feed.server.ts): random 24-character URL-safe token (`randomBytes(18)`,
+  base64url) and, in the same transaction, clears the "last read" rows so Channels shows which platforms
+  still need the new URL. Settings action intent `new_url`.
+- Help: new answer "My feed URL was shared by mistake. How do I make a new one?".
+- Verified: typecheck, lint, build; live test on the dev server: old URL 200 → after regenerate 404,
+  new URL 200, fetch rows cleared; the original dev token was put back afterwards.
+
+---
+
+## 37. Deprecated API fields removed (2026-12-14)
+- The store's Admin API (2026-10, introspection) listed exactly two deprecated fields we used:
+  `ProductVariant.barcode` (use `barcodes`) and `ProductVariant.image` (use `media`). Every other field
+  in every query was checked: none deprecated.
+- Paged and single-product queries read `barcodes(first: 1)` and `media(first: 1)` (MediaImage url).
+  Cost of a full paged page stays under the 1,000 limit (716 without metafields, 526 with 5 mappings).
+- Bulk sync: a Bulk Operation can't nest connections under variants, so a second bulk query
+  (`productVariants { barcodes, media }`) runs side by side with the products one (Shopify accepted two
+  at once) and is merged by variant ID (`variantExtrasFromJsonl`). Polling moved into `runBulk()`.
+- Verified on the dev store: 352 variants give identical barcode and image values with old and new
+  fields; full bulk sync 12,499 products / 213,575 variants in 197 s (was 264 s), 4,414 barcodes = the
+  snapshot's 4,414 GTINs; JSONL unit check; typecheck, lint, build.
+
+## 38. Product page: big photo (2026-12-14)
+- Owner: image was small and cropped. Header is now photo | details | health ring. The photo is 260 ×
+  320 px, whole image shown (`object-fit: contain`), opens full size in a new tab; a strip of up to 8
+  product photos switches it. Google preview image 120 × 150, also uncropped. Skeleton matches.
+- Verified: typecheck, lint, build.
+
+---
+
+## 39. Feed rules: live preview (2026-12-14)
+- Rule editor (Settings > Product customization > Feed rules) has a **Preview** block under If/Then.
+  600 ms after the rule stops changing (and every value is filled in) it runs the rule on a sample and
+  shows: "N of M products match", matched variants, variants that change, warnings (titles over 150
+  characters, values that become empty), and up to 8 examples (photo, product, attribute, before
+  struck through → after highlighted). Old result dims while the next one loads.
+- Server: `previewRule()` (feed.server.ts), settings action intent `rule_preview`. Sample = first page
+  of active products (`fetchProductSample`, up to 50) cached 5 min per shop. The draft runs after the
+  other active rules (or in its own place when editing), conditions tested on the values it really
+  sees (`ruleMatches`, exported from rules.ts).
+- Tested on the dev store: brand suffix 50/50 products, 657 variants; price < 500 label 45/50; tag
+  "women" → gender 2/50; long title warning; empty value refused. First preview 1.5 s, then ~50 ms.
+- Help: the feed rules answer mentions the preview. Verified: typecheck, lint, build.

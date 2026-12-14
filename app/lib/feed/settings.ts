@@ -1,5 +1,6 @@
 import { parseMappings, type MetafieldMapping } from "./customization.js";
 import { DEFAULT_INTEGRATIONS, parseIntegrations, type IntegrationSettings } from "./integrations.js";
+import { DEFAULT_CHANNELS, parseChannels, parseCustomFeeds, type ChannelsSettings, type CustomFeed } from "./channels.js";
 import { DEFAULT_POWER, parseBlocklist, parsePower, type BlocklistRule, type PowerSettings } from "./powertools.js";
 
 /**
@@ -48,6 +49,10 @@ export interface FeedSettings {
   blocklist: BlocklistRule[];
   /** Power tools > currency, language and local inventory preferences. */
   power: PowerSettings;
+  /** Marketplaces (Channels page): on/off, countries, UTM and IDs per channel. Own actions only. */
+  channels: ChannelsSettings;
+  /** Channels > Custom feeds for other platforms. Own actions only. */
+  customFeeds: CustomFeed[];
 }
 
 export const AI_FIELDS = ["title", "description", "highlights", "details", "age_gender", "brand"] as const;
@@ -115,6 +120,8 @@ export const DEFAULT_FEED_SETTINGS: FeedSettings = {
   integrations: DEFAULT_INTEGRATIONS,
   blocklist: [],
   power: DEFAULT_POWER,
+  channels: DEFAULT_CHANNELS,
+  customFeeds: [],
 };
 
 export const MAX_IMAGE_POSITION = 10;
@@ -157,6 +164,8 @@ export function parseFeedSettings(input: unknown): FeedSettings {
     integrations: parseIntegrations(s.integrations),
     blocklist: parseBlocklist(s.blocklist).map((r) => ({ ...r, countries: r.countries.filter((c) => targets.includes(c)) })).filter((r) => r.countries.length > 0),
     power: parsePower(s.power, targets),
+    channels: parseChannels(s.channels, targets),
+    customFeeds: parseCustomFeeds(s.customFeeds, targets),
   };
 }
 

@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
 import db from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import {
   buildFeed,
+  applyRules,
+  ruleMatches,
   googleXmlChunks,
   lastId,
   parseFeedSettings,
@@ -28,7 +31,7 @@ import {
   type FeedIssue,
 } from "./feed";
 import { errorSummary, gunzipChunks, gunzipJson, gzipChunks, gzipJson, gzipStream } from "./gzip.server";
-import { fetchGrantedScopes, fetchProducts, fetchShopInfo } from "./products.server";
+import { fetchGrantedScopes, fetchProductById, fetchProductSample, fetchProducts, fetchShopInfo } from "./products.server";
 
 export type { CachedFeedItem, CachedIssueSummary } from "./feed";
 
@@ -74,7 +77,7 @@ const itemCache = new Map<string, { version: number; items: CachedFeedItem[] }>(
 /** Cap by items, not shops: one 200k-variant store weighs as much as hundreds of small ones. */
 const ITEM_CACHE_MAX_ITEMS = 600_000;
 
-async function loadItems(feed: FeedMeta): Promise<CachedFeedItem[]> {
+export async function loadItems(feed: FeedMeta): Promise<CachedFeedItem[]> {
   const version = feed.lastGeneratedAt?.getTime() ?? 0;
   const cached = itemCache.get(feed.shop);
   if (cached && cached.version === version) return cached.items;
@@ -406,6 +409,8 @@ export function stopShopWork(shop: string) {
 export async function deleteShopData(shop: string) {
   stopShopWork(shop);
   await db.$transaction([
+    db.googleConnection.deleteMany({ where: { shop } }),
+    db.googleOAuthState.deleteMany({ where: { shop } }),
     db.feedActivity.deleteMany({ where: { shop } }),
     db.savedView.deleteMany({ where: { shop } }),
     db.feedback.deleteMany({ where: { shop } }),
@@ -607,6 +612,8 @@ export async function saveFeedSettings(shop: string, input: unknown) {
   next.rulesEnabled = previous.rulesEnabled;
   next.mappings = previous.mappings;
   next.blocklist = previous.blocklist;
+  next.channels = previous.channels;
+  next.customFeeds = previous.customFeeds;
   // The opt-out clock starts when the merchant switches to it, not on every save.
   next.optOutSince =
     next.newProducts === "out" ? (previous.newProducts === "out" ? previous.optOutSince : undefined) ?? new Date().toISOString() : undefined;
@@ -832,7 +839,7 @@ export async function getImportStats(shop: string) {
   const overrides = await readOverrides(feed.id);
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const activity = await db.feedActivity.findMany({
-    where: { shop, createdAt: { gte: since } },
+    where: { shop, createdAt: { gte: since }, type: { in: ["import", "export"] } },
     orderBy: { createdAt: "desc" },
     take: 50,
     select: { id: true, type: true, name: true, status: true, rows: true, message: true, createdAt: true },
@@ -860,4 +867,157 @@ export async function exportFeedCsv(shop: string) {
     await logActivity(shop, { type: "export", name, status: rows ? "completed" : "failed", rows }).catch(() => undefined);
   }
   return { name, gzipBody: gzipStream(lines()) };
+}
+
+// ---------------------------------------------------------------------------
+// Product detail page
+// ---------------------------------------------------------------------------
+
+/**
+ * One product run through the same pipeline as a sync (filters, rules, ID format, imported values),
+ * read fresh from Shopify: what the next sync sends Google for each variant, with its checks.
+ */
+export async function getProductDetail(admin: Admin, shop: string, productId: string) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  let mappings = settings.mappings;
+  if (mappings.some((m) => m.metaobjectField)) {
+    const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
+    if (!granted.includes("read_metaobjects")) mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
+  }
+  const [info, product] = await Promise.all([fetchShopInfo(admin), fetchProductById(admin, productId, mappings)]);
+  if (!product) return null;
+
+  const filter = parseFilter(feed);
+  const result = buildFeed(
+    [product],
+    { shopDomain: info.domain, currency: info.currency, settings },
+    { filter, rules: settings.rulesEnabled ? parseRules(feed.rulesJson) : [] },
+  );
+  const overrides = await readOverrides(feed.id);
+  const final = applyOverrides(formatFeedIds(result.items, settings.integrations, settings.targetCountries[0] ?? "US"), overrides);
+
+  return {
+    product: {
+      id: productId,
+      title: product.title,
+      handle: product.handle,
+      vendor: product.vendor,
+      productType: product.productType,
+      status: product.status ?? "ACTIVE",
+      image: product.images?.[0],
+      images: (product.images ?? []).slice(0, 8),
+      collections: product.collections ?? [],
+      variantCount: product.variants.length,
+    },
+    excluded: (filter.excludeProductIds ?? []).includes(productId),
+    variants: result.checked.map((c, i) => ({
+      variantId: c.item.id,
+      item: final[i],
+      score: c.score,
+      issues: c.issues,
+    })),
+    imported: final.some((item) => !!overrides[item.id]),
+    rulesOn: settings.rulesEnabled,
+    lastSynced: feed.lastGeneratedAt,
+  };
+}
+
+/**
+ * New secret for every public feed URL (Google, channels, custom feeds). The old URLs stop working
+ * at once (404). "Last read" is cleared so the merchant sees which platforms still need the new URL.
+ */
+export async function regenerateFeedToken(shop: string) {
+  const feed = await getOrCreateFeed(shop);
+  const token = randomBytes(18).toString("base64url");
+  await db.$transaction([
+    db.feed.update({ where: { id: feed.id }, data: { token }, select: { id: true } }),
+    db.feedActivity.deleteMany({ where: { shop, type: "fetch" } }),
+  ]);
+  return token;
+}
+
+// ---------------------------------------------------------------------------
+// Rule preview (Settings > Feed rules)
+// ---------------------------------------------------------------------------
+
+const SAMPLE_TTL_MS = 5 * 60 * 1000;
+const sampleCache = new Map<string, { at: number; info: { domain: string; currency: string }; products: Awaited<ReturnType<typeof fetchProductSample>> }>();
+
+export interface RulePreview {
+  sampleProducts: number;
+  sampleVariants: number;
+  matchedProducts: number;
+  matchedVariants: number;
+  changedVariants: number;
+  examples: { title: string; image?: string; field: string; before: string; after: string }[];
+  warnings: string[];
+}
+
+const show = (v: GoogleItem[string]) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
+
+/**
+ * Runs a draft rule on a sample of live products (cached 5 min per shop), after the other active
+ * rules, and reports what it matches and changes. The draft replaces its saved version when editing.
+ */
+export async function previewRule(admin: Admin, shop: string, input: unknown): Promise<{ ok: true; preview: RulePreview } | { ok: false; message: string }> {
+  const draft = parseRule({ ...(input as object), id: (input as { id?: string })?.id || "preview" });
+  if (!draft) return { ok: false, message: "Add an action with a value to see a preview" };
+  draft.enabled = true;
+
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  let cached = sampleCache.get(shop);
+  if (!cached || Date.now() - cached.at > SAMPLE_TTL_MS) {
+    const [info, products] = await Promise.all([
+      fetchShopInfo(admin),
+      fetchProductSample(admin, settings.mappings.map((m) => ({ ...m, metaobjectField: undefined }))),
+    ]);
+    cached = { at: Date.now(), info, products };
+    sampleCache.set(shop, cached);
+  }
+
+  const saved = settings.rulesEnabled ? parseRules(feed.rulesJson) : [];
+  const at = saved.findIndex((r) => r.id === draft.id);
+  const before = at === -1 ? saved : saved.filter((_, i) => i !== at);
+  const after = at === -1 ? [...saved, draft] : saved.map((r, i) => (i === at ? draft : r));
+  // Rules before the draft, to test its conditions on the values it really sees.
+  const upTo = at === -1 ? saved : saved.slice(0, at);
+  const ctx = { shopDomain: cached.info.domain, currency: cached.info.currency, settings };
+  const filter = parseFilter(feed);
+  const fields = [...new Set(draft.actions.map((a) => a.field))];
+
+  const preview: RulePreview = { sampleProducts: 0, sampleVariants: 0, matchedProducts: 0, matchedVariants: 0, changedVariants: 0, examples: [], warnings: [] };
+  let longTitles = 0;
+  let emptied = 0;
+  for (const p of cached.products) {
+    const base = buildFeed([p], ctx, { filter, rules: [] }).items;
+    if (!base.length) continue;
+    preview.sampleProducts++;
+    preview.sampleVariants += base.length;
+    const seen = applyRules(base, p, upTo);
+    const was = applyRules(base, p, before);
+    const now = applyRules(base, p, after);
+    let productMatched = false;
+    seen.forEach((item, i) => {
+      if (!ruleMatches(draft, item, p)) return;
+      productMatched = true;
+      preview.matchedVariants++;
+      const changed = fields.filter((f) => show(was[i][f]) !== show(now[i][f]));
+      if (changed.length) preview.changedVariants++;
+      for (const f of changed) {
+        const value = show(now[i][f]);
+        if (f === "title" && value.length > 150) longTitles++;
+        if (!value.trim()) emptied++;
+        // One example per product keeps the list varied.
+        if (preview.examples.length < 8 && !preview.examples.some((e) => e.title === p.title && e.field === f)) {
+          preview.examples.push({ title: p.title, image: p.images?.[0], field: f, before: show(was[i][f]), after: value });
+        }
+      }
+    });
+    if (productMatched) preview.matchedProducts++;
+  }
+  if (longTitles) preview.warnings.push(`${longTitles} titles go over 150 characters; Google cuts them off.`);
+  if (emptied) preview.warnings.push(`${emptied} values become empty. Check {tokens} the products may not have.`);
+  return { ok: true, preview };
 }

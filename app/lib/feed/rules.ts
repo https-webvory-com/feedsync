@@ -46,6 +46,11 @@ function join(a: string, b: string): string {
   return `${a.trimEnd()} ${b.trimStart()}`;
 }
 
+/** True when every condition of the rule matches this item (an empty condition list matches all). */
+export function ruleMatches(rule: FeedRule, item: GoogleItem, product: ShopifyProduct): boolean {
+  return rule.conditions.every((c) => matches(c, item, product));
+}
+
 export function applyRules(items: GoogleItem[], product: ShopifyProduct, rules: FeedRule[]): GoogleItem[] {
   const active = rules.filter((r) => r.enabled !== false);
   if (active.length === 0) return items;

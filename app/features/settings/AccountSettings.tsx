@@ -1,5 +1,6 @@
 import { BrandButton, showModal } from "../../components/BrandButton";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
+import { Dropdown } from "../../components/Dropdown";
 import { SettingsCard } from "./SettingsCard";
 
 export interface AccountShop {
@@ -10,19 +11,39 @@ export interface AccountShop {
   plan: string;
 }
 
-/** A signed-in Google user (Phase 2: filled from Google sign-in). */
+/** A signed-in Google user. */
 export interface GoogleUser {
   name: string;
   email: string;
   photo?: string;
 }
 
+/** Google sign-in for Merchant Center (routes/app.settings.tsx wires the actions). */
+export interface GoogleMerchantState {
+  /** The server has Google keys (.env). */
+  configured: boolean;
+  connection: {
+    name: string;
+    email: string;
+    picture: string | null;
+    merchantId: string | null;
+    merchantName: string | null;
+  } | null;
+  /** Merchant Center accounts, once loaded. */
+  accounts: { id: string; name: string }[] | null;
+  pending: "google_connect" | "google_accounts" | "google_select" | "google_disconnect" | null;
+  onConnect: () => void;
+  onLoadAccounts: () => void;
+  onSelect: (accountId: string) => void;
+  onDisconnect: () => void;
+}
+
 export interface AccountSettingsProps {
   shop: AccountShop | null;
   feedUrl: string;
   onCopyFeedUrl: () => void;
-  /** Google sign-in for Merchant Center / Ads; null until connected. */
-  merchantUser?: GoogleUser | null;
+  google?: GoogleMerchantState | null;
+  /** Google Ads sign-in comes later. */
   adsUser?: GoogleUser | null;
 }
 
@@ -35,7 +56,9 @@ const initials = (name: string) =>
     .join("");
 
 /** Settings > Account: the store, Google accounts and the feed URL. */
-export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, merchantUser = null, adsUser = null }: AccountSettingsProps) {
+export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, google = null, adsUser = null }: AccountSettingsProps) {
+  const conn = google?.connection ?? null;
+  const merchantUser: GoogleUser | null = conn ? { name: conn.name, email: conn.email, photo: conn.picture ?? undefined } : null;
   return (
     <div className="fs-settings-form">
       <SettingsCard id="store" icon="store" tone="success" heading="Your store" description="The Shopify store this feed is built from.">
@@ -64,9 +87,24 @@ export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, merchantUser = n
         heading="Google Merchant Center"
         description="Where Google reviews your products. Connect to see approvals and issues here."
       >
-        <GoogleAccountRow user={merchantUser} />
-        <AccountField label="Merchant Center account" connected={!!merchantUser} />
-        <s-checkbox label="Copy shipping settings from Shopify" checked disabled={!merchantUser} />
+        {google?.configured ? (
+          <>
+            <GoogleAccountRow
+              user={merchantUser}
+              loading={google.pending === "google_connect"}
+              onSignIn={google.onConnect}
+              onDisconnect={conn ? google.onDisconnect : undefined}
+              disconnecting={google.pending === "google_disconnect"}
+            />
+            {conn ? <MerchantAccountPicker google={google} /> : <AccountField label="Merchant Center account" connected={false} />}
+          </>
+        ) : (
+          <>
+            <GoogleAccountRow user={null} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
+            <AccountField label="Merchant Center account" connected={false} />
+          </>
+        )}
+        <s-checkbox label="Copy shipping settings from Shopify" checked disabled={!conn?.merchantId} />
       </SettingsCard>
 
       <SettingsCard
@@ -76,7 +114,7 @@ export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, merchantUser = n
         heading="Google Ads"
         description="See clicks, cost and conversions from Shopping campaigns."
       >
-        <GoogleAccountRow user={adsUser} />
+        <GoogleAccountRow user={adsUser} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
         <AccountField label="Google Ads account" connected={!!adsUser} />
       </SettingsCard>
 
@@ -102,7 +140,19 @@ export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, merchantUser = n
 }
 
 /** Google user with photo, or an empty avatar and "Sign in with Google". */
-function GoogleAccountRow({ user }: { user: GoogleUser | null }) {
+function GoogleAccountRow({
+  user,
+  onSignIn,
+  loading,
+  onDisconnect,
+  disconnecting,
+}: {
+  user: GoogleUser | null;
+  onSignIn: () => void;
+  loading?: boolean;
+  onDisconnect?: () => void;
+  disconnecting?: boolean;
+}) {
   return (
     <div className="fs-profile fs-profile--row">
       {user ? (
@@ -116,10 +166,58 @@ function GoogleAccountRow({ user }: { user: GoogleUser | null }) {
         <span className="fs-profile__name">{user ? user.name : "No Google account"}</span>
         <span className="fs-profile__meta">{user ? user.email : "Sign in to pick an account"}</span>
       </span>
-      <BrandButton logo="google" onClick={() => showModal(CONNECT_GOOGLE_MODAL_ID)}>
-        {user ? "Switch account" : "Sign in with Google"}
-      </BrandButton>
+      <s-stack direction="inline" gap="small" alignItems="center">
+        {onDisconnect && (
+          <s-button variant="tertiary" loading={disconnecting} onClick={onDisconnect}>
+            Disconnect
+          </s-button>
+        )}
+        <BrandButton logo="google" loading={loading} loadingText="Opening Google…" onClick={onSignIn}>
+          {user ? "Switch account" : "Sign in with Google"}
+        </BrandButton>
+      </s-stack>
     </div>
+  );
+}
+
+/** Signed in: pick the Merchant Center account the feed belongs to. */
+function MerchantAccountPicker({ google }: { google: GoogleMerchantState }) {
+  const conn = google.connection!;
+  const loading = google.pending === "google_accounts";
+  if (!google.accounts) {
+    return (
+      <div className="fs-account-field">
+        <span className="fs-account-field__label">Merchant Center account</span>
+        <s-stack direction="inline" gap="small" alignItems="center">
+          <span className={`fs-account-field__value${conn.merchantId ? "" : " fs-account-field__value--empty"}`}>
+            <s-icon type="store-online" tone="neutral" size="small" />
+            {conn.merchantId ? `${conn.merchantName} · ${conn.merchantId}` : "No account chosen yet"}
+          </span>
+          <s-button loading={loading} onClick={google.onLoadAccounts}>
+            {conn.merchantId ? "Change" : "Choose account"}
+          </s-button>
+        </s-stack>
+      </div>
+    );
+  }
+  if (google.accounts.length === 0) {
+    return (
+      <s-banner tone="warning" heading="No Merchant Center account">
+        This Google account has no Merchant Center account. Create one at merchants.google.com, or switch
+        to the Google account that has it.
+      </s-banner>
+    );
+  }
+  return (
+    <Dropdown
+      label="Merchant Center account"
+      value={conn.merchantId ?? ""}
+      placeholder="Choose an account"
+      searchable={google.accounts.length > 8}
+      disabled={google.pending === "google_select"}
+      options={google.accounts.map((a) => ({ value: a.id, label: a.name, hint: `ID ${a.id}` }))}
+      onChange={google.onSelect}
+    />
   );
 }
 

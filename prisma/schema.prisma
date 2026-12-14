@@ -58,7 +58,7 @@ model Feed {
   createdAt        DateTime  @default(now())
 }
 
-// Merchant feedback from the in-app prompt ("good" | "bad" | "dismissed").
+// Merchant feedback from the in-app prompt ("good" | "bad" | "dismissed") feature ideas ("idea") and Help questions ("question").
 model Feedback {
   id        String   @id @default(cuid())
   shop      String
@@ -92,4 +92,29 @@ model FeedActivity {
   createdAt DateTime @default(now())
 
   @@index([shop, createdAt])
+}
+
+// Google sign-in for Merchant Center (Settings > Account). One per shop.
+model GoogleConnection {
+  id              String   @id @default(cuid())
+  shop            String   @unique
+  googleSub       String // Google user id
+  email           String
+  name            String
+  picture         String?
+  refreshTokenEnc String // AES-256-GCM with GOOGLE_TOKEN_KEY; never stored in plain text
+  scope           String
+  merchantId      String? // chosen Merchant Center account id
+  merchantName    String?
+  connectedAt     DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// Short-lived OAuth "state" values: ties the Google callback to the shop that started sign-in.
+model GoogleOAuthState {
+  state     String   @id
+  shop      String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

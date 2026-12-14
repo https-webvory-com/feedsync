@@ -2,6 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { stopShopWork } from "../lib/feed.server";
+import { disconnectGoogle } from "../lib/google.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { shop, session, topic } = await authenticate.webhook(request);
@@ -15,6 +16,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   // No session from here on: stop a running or scheduled sync. Feed data stays until shop/redact.
   stopShopWork(shop);
+  // Uninstalled: give the merchant's Google access back (revoke the token, forget it).
+  await disconnectGoogle(shop).catch(() => undefined);
 
   return new Response();
 };

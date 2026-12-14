@@ -50,7 +50,7 @@ Status: ✅ met · 🔄 partly · ❌ not yet · 📈 needs live traffic
 | --- | --- |
 | Mandatory privacy webhooks, working | ✅ |
 | Minimal scopes (`read_products`) | ✅ |
-| No API deprecated within 90 days (`ProductVariant.barcode`, `.image` deprecated in 2026-10) | ❌ |
+| No API deprecated within 90 days (`ProductVariant.barcode` / `.image` replaced by `barcodes` / `media`, 2026-12-14) | ✅ |
 | Billing through Shopify | ❌ |
 | Privacy policy, support contact, help docs | ❌ |
 | Review screencast in English, test instructions | ❌ |

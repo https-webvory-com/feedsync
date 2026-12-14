@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useFetcher } from "react-router";
 import {
   ACTION_TYPES,
   CONDITION_FIELDS,
@@ -13,6 +14,8 @@ import type { Action, Condition, FeedRule } from "../../lib/feed/types";
 import { Dropdown } from "../../components/Dropdown";
 import { showModal } from "../../components/BrandButton";
 import { IconTile } from "../../components/ui";
+import { thumbnailUrl } from "../../lib/format";
+import type { RulePreview } from "../../lib/feed.server";
 import { SettingsCard } from "./SettingsCard";
 import { SwitchRow } from "./controls";
 
@@ -348,6 +351,8 @@ function RuleModal({
             </span>
           )}
         </div>
+
+        <RulePreviewPanel rule={rule} valid={valid} />
       </s-stack>
       <s-button
         slot="primary-action"
@@ -364,5 +369,91 @@ function RuleModal({
         Cancel
       </s-button>
     </s-modal>
+  );
+}
+
+const fieldLabel = (f: string) => GOOGLE_ATTRIBUTES.find((g) => g.value === f)?.label ?? f;
+
+/**
+ * Live preview: shortly after the rule stops changing, runs it on a sample of live products and shows
+ * what it matches and how values change (before → after).
+ */
+function RulePreviewPanel({ rule, valid }: { rule: FeedRule; valid: boolean }) {
+  const fetcher = useFetcher<{ ok: boolean; message?: string; preview?: RulePreview }>();
+  const key = JSON.stringify(rule);
+  const { submit } = fetcher;
+
+  useEffect(() => {
+    if (!valid) return;
+    const timer = setTimeout(() => submit({ intent: "rule_preview", data: key }, { method: "post" }), 600);
+    return () => clearTimeout(timer);
+  }, [key, valid, submit]);
+
+  const loading = fetcher.state !== "idle";
+  const result = fetcher.data;
+  const p = result?.preview;
+
+  return (
+    <div className="fs-rule-block fs-rule-preview" aria-live="polite">
+      <span className="fs-rule-preview__head">
+        <span className="fs-rule-block__title">Preview</span>
+        <s-text color="subdued">
+          {loading ? "Checking your products…" : p ? `On ${p.sampleProducts} sample products from your store` : "On a sample of your products"}
+        </s-text>
+      </span>
+
+      {!valid ? (
+        <s-text color="subdued">Fill in every value to see what this rule changes.</s-text>
+      ) : result && !result.ok ? (
+        <s-text color="subdued">{result.message ?? "Couldn't preview this rule."}</s-text>
+      ) : !p ? (
+        <div className="fs-rule-preview__loading">
+          <span className="fs-sk" style={{ inlineSize: "60%", blockSize: 14 }} />
+          <span className="fs-sk" style={{ inlineSize: "90%", blockSize: 40 }} />
+        </div>
+      ) : (
+        <div className={`fs-rule-preview__body${loading ? " is-stale" : ""}`}>
+          <div className="fs-rule-preview__stats">
+            <span className="fs-rule-stat fs-tone-info">
+              <strong>{p.matchedProducts}</strong> of {p.sampleProducts} products match
+            </span>
+            <span className="fs-rule-stat fs-tone-magic">
+              <strong>{p.matchedVariants}</strong> variants
+            </span>
+            <span className={`fs-rule-stat fs-tone-${p.changedVariants ? "success" : "neutral"}`}>
+              <strong>{p.changedVariants}</strong> change
+            </span>
+          </div>
+
+          {p.warnings.map((w) => (
+            <span key={w} className="fs-rule-warning">
+              <s-icon type="alert-triangle" tone="warning" size="small" />
+              {w}
+            </span>
+          ))}
+
+          {p.matchedVariants === 0 ? (
+            <s-text color="subdued">No product in the sample matches. Check the conditions, or save if it&apos;s meant for products not in the sample.</s-text>
+          ) : p.examples.length === 0 ? (
+            <s-text color="subdued">Matching products already have these values, so nothing changes.</s-text>
+          ) : (
+            <div className="fs-rule-examples">
+              {p.examples.map((e, i) => (
+                <div key={i} className="fs-rule-example">
+                  <span className="fs-rule-example__img">{e.image && <img src={thumbnailUrl(e.image, 80)} alt="" />}</span>
+                  <span className="fs-rule-example__body">
+                    <span className="fs-rule-example__meta">
+                      {e.title} · <b>{fieldLabel(e.field)}</b>
+                    </span>
+                    <span className="fs-rule-example__before">{e.before || "(empty)"}</span>
+                    <span className="fs-rule-example__after">{e.after || "(empty)"}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

@@ -8,7 +8,13 @@ const esc = (s: string) =>
  * compressed as they are built instead of held as one huge string.
  */
 export function* googleXmlChunks(items: GoogleItem[], shop: { title: string; link: string }): Generator<string> {
-  yield [
+  yield xmlHeader(shop);
+  for (const item of items) yield itemXml(item);
+  yield XML_FOOTER;
+}
+
+export const xmlHeader = (shop: { title: string; link: string }) =>
+  [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">`,
     `<channel>`,
@@ -17,22 +23,24 @@ export function* googleXmlChunks(items: GoogleItem[], shop: { title: string; lin
     `<description>Product feed</description>`,
     "",
   ].join("\n");
-  for (const item of items) {
-    const lines = ["<item>"];
-    for (const [key, value] of Object.entries(item)) {
-      if (value === undefined || value === "") continue;
-      const values = Array.isArray(value) ? value : [value];
-      for (const v of values) {
-        if (!v) continue;
-        // RSS core tags have no g: prefix
-        const tag = key === "title" || key === "link" || key === "description" ? key : `g:${key}`;
-        lines.push(`<${tag}>${esc(String(v))}</${tag}>`);
-      }
+
+export const XML_FOOTER = "</channel>\n</rss>";
+
+/** One <item> block. */
+export function itemXml(item: GoogleItem): string {
+  const lines = ["<item>"];
+  for (const [key, value] of Object.entries(item)) {
+    if (value === undefined || value === "") continue;
+    const values = Array.isArray(value) ? value : [value];
+    for (const v of values) {
+      if (!v) continue;
+      // RSS core tags have no g: prefix
+      const tag = key === "title" || key === "link" || key === "description" ? key : `g:${key}`;
+      lines.push(`<${tag}>${esc(String(v))}</${tag}>`);
     }
-    lines.push("</item>", "");
-    yield lines.join("\n");
   }
-  yield "</channel>\n</rss>";
+  lines.push("</item>", "");
+  return lines.join("\n");
 }
 
 /** Whole feed as one string (small catalogs, tests). */

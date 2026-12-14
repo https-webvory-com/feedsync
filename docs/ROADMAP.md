@@ -19,10 +19,17 @@ Goal: an admin that feels like a first-class part of Shopify. Follows [UI_GUIDE.
 - ✅ Design layer: colours, hover, animation (app/styles/app.css, components/ui.tsx)
 - ✅ Home: health ring, next best action, KPI cards, Top fixes, setup guide with feed URL
 - ✅ Products: health funnel cards, index table, filters, sort, bulk exclude/include
-- ⏳ Products: visual check in dev store; per-product detail page
+- ⏳ Products: visual check in dev store
+- ✅ Product detail page: health, what to fix, variants with Google preview and all attributes (2026-12-14)
+- ✅ Analytics: Google performance (locked until Google), product details coverage, top problems,
+  prices and stock, brands, what's new, suggest a feature (2026-12-14)
+- ✅ Channels: Google, Meta, Bing, Pinterest, TikTok, Snapchat, X feeds + custom XML/CSV feeds,
+  per-channel countries, UTM and IDs, last read (2026-12-14). Next: custom field mapping, orders count
+- ✅ Help: searchable FAQ (49 answers, 9 topics) with links into the app, Ask us (2026-12-14).
+  Next: support email / chat, help videos
 - ⬜ Decide: move to Polaris 2
-- ⬜ Rules: visual rule builder with live preview of the result (old Rules screen removed)
-- ⬜ Feed setup: public feed URL, copy, regenerate, Google Merchant Center steps (old screen removed)
+- ✅ Rules: live preview on a sample of products (match counts, before → after, warnings) (2026-12-14)
+- ✅ Feed URL: copy (Home, Channels), regenerate (Settings > Feed actions) and Merchant Center steps (2026-12-14)
 - ⬜ Settings: contextual save bar (App Bridge) on every form
 - ⬜ Loading skeletons, empty states, toasts, error states on every page
 - ⬜ Mobile check of every page (Shopify mobile app)
