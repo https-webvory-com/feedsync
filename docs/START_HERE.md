@@ -62,6 +62,7 @@ Postgres (local: `docker compose up -d`, then `DATABASE_URL` in `.env`) · Admin
 | `npm run typecheck` / `npm run lint` / `npm run build` | Required checks |
 | `npx prisma migrate dev --name <change>` | Schema change (never use `db push`) |
 | `npm run deploy` | Push app config (scopes, webhooks) to Shopify |
+| push to `main` | Checks, then deploys the app to the live server ([DEPLOY.md](./DEPLOY.md)) |
 
 ## Open questions
 

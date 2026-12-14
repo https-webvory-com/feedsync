@@ -995,3 +995,15 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
 - Verified: `prisma validate`, `prisma generate`, typecheck, lint, 194 tests, build.
 - Not verified yet: the migration on a real Postgres (Docker Desktop was not running). First run is on the server,
   or locally once Docker is up.
+
+## 58. Auto deploy on push to main (2026-12-14)
+- `.github/workflows/deploy.yml`: on every push to `main`, GitHub installs, runs the migrations on a fresh
+  Postgres 16, tests, typecheck, lint and build; if all pass it SSHes into the server, fast-forwards `main` and
+  runs `scripts/deploy.sh` (install, `prisma generate`, build, `prisma migrate deploy`, restart via
+  `DEPLOY_RESTART_CMD`, pm2 `feedsync` or systemd `feedsync`), then checks `/` and `/privacy` answer 200.
+  Pull requests run the checks only.
+- The Shopify template's workflows (CI matrix, JavaScript branch, CLA, issue labels) are removed: they were for
+  the template repo and would fail here.
+- `.gitattributes`: `*.sh` always LF so the script runs on Linux.
+- Setup for the server person: docs/DEPLOY.md (deploy key, SSH key, GitHub secrets, pm2/systemd).
+- Verified: workflow YAML parses, `bash -n scripts/deploy.sh`. Not run yet: needs the GitHub secrets.

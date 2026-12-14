@@ -191,3 +191,6 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Postgres for dev and live, one baseline migration.** SQLite migrations do not run on Postgres,
   and there was no live data to keep, so history was replaced by a single `init` migration. Dev uses the same
   database engine as live (Docker) so a query that works locally works on the server.
+- **2026-12-14 — Deploy by GitHub Actions + SSH + a script in the repo, no Docker.** The server already runs the
+  app from a git clone with its own `.env`. The deploy steps live in `scripts/deploy.sh`, so a manual deploy and
+  the pipeline do exactly the same thing. Migrations are checked on a real Postgres before anything ships.

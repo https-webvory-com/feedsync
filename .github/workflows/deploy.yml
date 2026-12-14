@@ -1,0 +1,109 @@
+# Every push to main: check the code against a real Postgres, then deploy it to the live server.
+# One-time setup: docs/DEPLOY.md. Run it by hand from the Actions tab with "Run workflow".
+name: Check and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits for the running one instead of cutting it off mid-migration.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Test, typecheck, lint, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: feedsync
+          POSTGRES_PASSWORD: feedsync
+          POSTGRES_DB: feedsync
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U feedsync"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://feedsync:feedsync@localhost:5432/feedsync
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 22
+
+      # package-lock.json is not committed; --legacy-peer-deps avoids npm's peer resolution error here.
+      - name: Install
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Database migrations on a fresh Postgres
+        run: npx prisma generate && npx prisma migrate deploy
+
+      - name: Tests
+        run: npm test
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npx eslint app
+
+      - name: Build
+        run: npm run build
+
+  deploy:
+    name: Deploy to the live server
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the deploy secrets are set
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          APP_DIR: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          missing=""
+          [ -n "$HOST" ] || missing="$missing DEPLOY_HOST"
+          [ -n "$USER" ] || missing="$missing DEPLOY_USER"
+          [ -n "$KEY" ] || missing="$missing DEPLOY_SSH_KEY"
+          [ -n "$APP_DIR" ] || missing="$missing DEPLOY_PATH"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see docs/DEPLOY.md)"
+            exit 1
+          fi
+
+      - name: Pull the new code and run scripts/deploy.sh on the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          APP_DIR: ${{ secrets.DEPLOY_PATH }}
+          RESTART_CMD: ${{ secrets.DEPLOY_RESTART_CMD }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -p "${PORT:-22}" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
+            "$USER@$HOST" \
+            "cd '$APP_DIR' && git fetch --quiet origin main && git checkout --quiet main && git merge --ff-only origin/main && RESTART_CMD='$RESTART_CMD' bash scripts/deploy.sh"
+
+      - name: Check the live site answers with the new code
+        run: |
+          for i in $(seq 1 12); do
+            home=$(curl -s -o /dev/null -w '%{http_code}' https://feedsync.webvory.com/ || true)
+            privacy=$(curl -s -o /dev/null -w '%{http_code}' https://feedsync.webvory.com/privacy || true)
+            echo "try $i: / -> $home, /privacy -> $privacy"
+            if [ "$home" = "200" ] && [ "$privacy" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::The live site did not come back with the new code. Check the app logs on the server."
+          exit 1
