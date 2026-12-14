@@ -10,4 +10,7 @@ export const MARKETS_SCOPES = ["read_markets"];
 /** Analytics > Sales: read the last 60 days of orders to show what the feed sells. */
 export const ORDERS_SCOPES = ["read_orders"];
 
+/** Power tools > Multi-language: read Shopify translations and the store's published languages. */
+export const TRANSLATIONS_SCOPES = ["read_translations", "read_locales"];
+
 export const hasScopes = (granted: string[], wanted: string[]) => wanted.every((s) => granted.includes(s));

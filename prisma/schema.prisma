@@ -51,6 +51,7 @@ model Feed {
   xmlGz            Bytes? // gzip XML served to Google between regenerations
   overridesGz      Bytes? // gzip JSON of imported values per feed item id (Power tools > Import)
   localPricesGz    Bytes? // gzip JSON of local prices per country per feed item id (Shopify Markets, optional read_markets)
+  translationsGz   Bytes? // gzip JSON of translated titles / descriptions per language (optional read_translations)
   syncStatus       String    @default("idle") // idle | syncing | failed
   syncError        String?
   syncStartedAt    DateTime?

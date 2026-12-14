@@ -49,7 +49,7 @@ Status: ✅ met · 🔄 partly · ❌ not yet · 📈 needs live traffic
 | Item | Status |
 | --- | --- |
 | Mandatory privacy webhooks, working | ✅ |
-| Minimal scopes (`read_products`; `read_markets` + `read_orders` optional, asked by button) | ✅ |
+| Minimal scopes (`read_products`; `read_markets`, `read_orders`, `read_translations` + `read_locales` optional, asked by button) | ✅ |
 | Protected customer data level 1 requested in Dev Dashboard (orders, for Analytics > Sales) | ⬜ |
 | No API deprecated within 90 days (`ProductVariant.barcode` / `.image` replaced by `barcodes` / `media`, 2026-12-14) | ✅ |
 | Billing through Shopify | ❌ |

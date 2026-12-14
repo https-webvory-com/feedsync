@@ -938,3 +938,24 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   Plans renewal date). New lint rule (`.eslintrc.cjs`, `no-restricted-syntax`) refuses `toLocaleString()` /
   `toLocaleDateString()` / `toLocaleTimeString()` without a locale or with `undefined`.
 - Verified: lint (the rule catches both bad forms), typecheck, build. Debug log removed.
+
+## 54. Multi-language feed (2026-12-14)
+- Power tools > Multi-language now works (no more "Coming soon"). Optional scopes `read_translations` +
+  `read_locales`, asked by "Connect translations" (`TRANSLATIONS_SCOPES`). Once connected, the language list
+  per country is the store's own published languages (main language marked), and each country shows its
+  status (Main language / N products translated / After next sync / Not published in your store).
+- On every sync with Multi-language on: published languages and their store URLs (`shopLocales`), then every
+  active product's translations in up to 5 languages (one Bulk Operation, `translations(locale:)` alias per
+  language). Stored per product as `Feed.translationsGz` (migration `feed_translations`).
+- Serving a country feed (`?country=FR`): title and description in that country's language, the variant part
+  of a title kept ("Robe rouge - Red / M"), link to the language's store URL (`/fr/`). Works together with
+  Shopify Markets local prices (CA: French + CAD). Text changed by a rule, an edit or an import is not
+  replaced (description matched by hash). Title source / description source (product or SEO) respected.
+  A translations error never fails the sync. Language codes like `pt-BR` / `fr-CA` are accepted.
+- Settings > Shopify Markets shows each country's language when Multi-language is on.
+- Not translated yet: variant option values in titles (e.g. "Red / M"), product type.
+- Tested without Shopify: 12 checks (text, variant part, rule/edit untouched, SEO source, languages wanted,
+  language URL, locale codes) and served feeds on the dev DB (US English; FR French + /fr link; CA French +
+  CAD + /fr-ca link; an item without a local price keeps its price and link). Dev DB restored.
+- Not tested live yet (dev store token expired again): `shopLocales` and the translations bulk query.
+- Verified: typecheck, lint, build.

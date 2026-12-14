@@ -85,7 +85,8 @@ import {
   marketsGranted,
   type CountryMarket,
 } from "../lib/markets.server";
-import { MARKETS_SCOPES } from "../lib/optionalScopes";
+import { MARKETS_SCOPES, TRANSLATIONS_SCOPES } from "../lib/optionalScopes";
+import { fetchShopLocales, loadTranslations, translationSummary, translationsGranted } from "../lib/translations.server";
 
 type Tab = "feed" | "account" | "customization" | "integration" | "power";
 type Page = "configuration" | "actions" | "shipping" | "markets" | "sync";
@@ -200,6 +201,26 @@ async function marketsInfo(
   return { granted, countries, live: localPriceSummary(stored) };
 }
 
+/** Power tools > Multi-language: access, the store's published languages, translations in the feed. */
+async function translationsInfo(
+  admin: Parameters<typeof fetchShopLocales>[0],
+  scopes: { query: () => Promise<{ granted: string[] }> },
+  feed: { id: string; lastGeneratedAt: Date | null },
+) {
+  const granted = await scopes
+    .query()
+    .then((s) => translationsGranted(s.granted))
+    .catch(() => false);
+  if (!granted) return { granted, locales: [], live: {} };
+  const [locales, stored] = await Promise.all([
+    fetchShopLocales(admin)
+      .then((list) => list.map(({ locale, name, primary }) => ({ locale, name, primary })))
+      .catch(() => []),
+    loadTranslations(feed).catch(() => null),
+  ]);
+  return { granted, locales, live: translationSummary(stored) };
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin, scopes } = await authenticate.admin(request);
   const url = new URL(request.url);
@@ -225,6 +246,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Shopify Markets (optional read_markets): checked on the two pages that show it.
   const marketsPage = pageParam === "markets" || (tabParam === "power" && pageParam === "currency");
   const markets = marketsPage ? await marketsInfo(admin, scopes, status.feed, status.settings) : null;
+  // Multi-language (optional read_translations + read_locales): only on its own page.
+  const translations =
+    tabParam === "power" && pageParam === "languages" ? await translationsInfo(admin, scopes, status.feed) : null;
 
   const plan = planOf(session.shop, status.settings.billing);
   return {
@@ -246,6 +270,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         : null,
     metaobjectsAllowed,
     markets,
+    translations,
     currency,
     feedUrl: `${publicOrigin(request)}/feeds/${status.feed.token}.xml`,
   };
@@ -563,6 +588,23 @@ export default function SettingsPage() {
     }
   };
 
+  // Translations are optional scopes too: after Shopify asks, the feed rebuilds in each country's language.
+  const [connectingTranslations, setConnectingTranslations] = useState(false);
+  const connectTranslations = async () => {
+    setConnectingTranslations(true);
+    try {
+      const res = await shopify.scopes.request(TRANSLATIONS_SCOPES);
+      if (res.result === "granted-all") {
+        shopify.toast.show("Translations connected. Updating your feed");
+        fetcher.submit({ intent: "sync" }, { method: "post" });
+      }
+    } catch {
+      shopify.toast.show("Couldn't ask for permission. Try again.", { isError: true });
+    } finally {
+      setConnectingTranslations(false);
+    }
+  };
+
   const send = (data: Record<string, string>) => fetcher.submit(data, { method: "post" });
   const save = () => send({ intent: "save", settings: JSON.stringify(draft) });
   const discard = () => setDraft(JSON.parse(savedKey) as FeedSettings);
@@ -836,7 +878,18 @@ export default function SettingsPage() {
                   onConnect={connectMarkets}
                 />
               ))}
-            {powerPage === "languages" && <LanguageSettings value={draft} onChange={change} />}
+            {powerPage === "languages" &&
+              (pending ? (
+                <SettingsPanelSkeleton />
+              ) : (
+                <LanguageSettings
+                  value={draft}
+                  onChange={change}
+                  translations={d.translations}
+                  connecting={connectingTranslations}
+                  onConnect={connectTranslations}
+                />
+              ))}
             {powerPage === "local" && <LocalInventorySettings value={draft} onChange={change} />}
           </div>
         ) : tab === "integration" ? (

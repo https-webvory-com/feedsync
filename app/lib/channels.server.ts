@@ -37,6 +37,7 @@ export function allowedChannels(settings: FeedSettings, limits: PlanLimits): Cha
 }
 import { gunzipChunks, gunzipStream, gzipStream } from "./gzip.server";
 import { loadLocalPrices, localLink, type LocalCountry } from "./markets.server";
+import { loadTranslations, translateItem, type ProductText } from "./translations.server";
 
 /**
  * Marketplaces (Channels page): per-channel and custom feeds. Each one is the stored Google feed,
@@ -105,22 +106,27 @@ const xmlEsc = (s: string) =>
 const cellText = (v: GoogleItem[string]) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
 
 type LocalTarget = { base: string; country: LocalCountry; priced: boolean };
+type LangTarget = { base: string; root: string | null; text: Record<string, ProductText> };
 
 /**
- * Shopify Markets: the country's local price, and a link to the market's store URL. An item
- * without a local price keeps the store price and link, so price and page always match.
+ * One country's version of an item: its language (translated title and description, Multi-language)
+ * and its local price (Shopify Markets), with a link to the matching store URL. An item without a
+ * local price in a priced country keeps the store price and link, so price and page always match.
  */
-function localize(item: GoogleItem, local: LocalTarget | null): string {
-  if (!local) return item.link;
-  const { items, root } = local.country;
-  const price = items[item.id];
-  if (price) {
-    item.price = price[0];
-    item.sale_price = price[1];
-  } else if (local.priced) {
-    return item.link;
+function localize(item: GoogleItem, local: LocalTarget | null, lang: LangTarget | null): string {
+  if (lang) translateItem(item, lang.text[item.item_group_id]);
+  if (local) {
+    const price = local.country.items[item.id];
+    if (price) {
+      item.price = price[0];
+      item.sale_price = price[1];
+    } else if (local.priced) {
+      return item.link;
+    }
   }
-  return localLink(item.link, local.base, root);
+  const base = local?.base ?? lang?.base;
+  const root = lang?.root ?? local?.country.root ?? null;
+  return base ? localLink(item.link, base, root) : item.link;
 }
 
 /** One item in a custom feed's own columns: a CSV row, or <product> with a tag per column. */
@@ -141,12 +147,13 @@ async function* rewrite(
   raw: Map<string, RawIds> | undefined,
   columns: CustomColumn[] = [],
   local: LocalTarget | null = null,
+  lang: LangTarget | null = null,
 ): AsyncGenerator<string> {
   const used = new Set<string>();
   const own = columns.length > 0;
   const out = (item: GoogleItem) => {
     const ids = channelIds(item, raw?.get(item.id), cfg, country, used);
-    const link = localize(item, local); // sets the local price on item first
+    const link = localize(item, local, lang); // sets the local price and language on item first
     const next = { ...item, ...ids, link: withChannelUtm(link, cfg.utm) };
     if (own) return columnsLine(next, columns, format);
     return format === "csv" ? itemCsvLine(next) : itemXml(next);
@@ -267,7 +274,14 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
       ? { base: localPrices.base, country: localCountry, priced: Object.keys(localCountry.items).length > 0 }
       : null;
 
-  if (format === "xml" && isPlain(cfg) && !columns.length && !local) {
+  const translations = await loadTranslations(feed);
+  const langCountry = translations?.countries[country];
+  const lang: LangTarget | null =
+    translations && langCountry
+      ? { base: translations.base, root: langCountry.root, text: translations.products[langCountry.lang] ?? {} }
+      : null;
+
+  if (format === "xml" && isPlain(cfg) && !columns.length && !local && !lang) {
     // Same as the Google feed: send the stored bytes.
     if (gzipOk) {
       headers.set("Content-Encoding", "gzip");
@@ -278,7 +292,7 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
 
   const needIds = cfg.itemId !== "same" || cfg.groupId !== "same";
   const raw = needIds ? await rawIdMap(feed, settings) : undefined;
-  const chunks = rewrite(xmlGz, cfg, country, format, raw, columns, local);
+  const chunks = rewrite(xmlGz, cfg, country, format, raw, columns, local, lang);
   if (gzipOk) {
     headers.set("Content-Encoding", "gzip");
     return new Response(gzipStream(chunks), { headers });

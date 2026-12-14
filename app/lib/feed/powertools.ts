@@ -234,6 +234,9 @@ export interface PowerSettings {
   localInventory: boolean;
 }
 
+/** Shopify locale codes: "fr", "pt-BR", "zh-TW". */
+export const LOCALE_CODE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
+
 export const DEFAULT_POWER: PowerSettings = { currency: {}, multiLanguage: false, languages: {}, localInventory: false };
 
 export function parsePower(v: unknown, targets: string[]): PowerSettings {
@@ -245,7 +248,7 @@ export function parsePower(v: unknown, targets: string[]): PowerSettings {
     const cur = (s.currency as Record<string, unknown> | undefined)?.[c];
     if (cur === "local" || cur === "store") currency[c] = cur;
     const lang = (s.languages as Record<string, unknown> | undefined)?.[c];
-    if (typeof lang === "string" && /^[a-z]{2}$/.test(lang)) languages[c] = lang;
+    if (typeof lang === "string" && LOCALE_CODE.test(lang)) languages[c] = lang;
   }
   return { currency, multiLanguage: s.multiLanguage === true, languages, localInventory: s.localInventory === true };
 }

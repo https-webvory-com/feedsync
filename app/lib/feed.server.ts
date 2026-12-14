@@ -54,6 +54,18 @@ import {
   type LocalCountry,
   type LocalPrices,
 } from "./markets.server";
+import {
+  MAX_LANGUAGES,
+  fetchProductTranslations,
+  fetchShopLocales,
+  languageRoot,
+  languagesWanted,
+  packTranslations,
+  productText,
+  translationsGranted,
+  type ProductText,
+  type Translations,
+} from "./translations.server";
 
 export type { CachedFeedItem, CachedIssueSummary } from "./feed";
 
@@ -285,6 +297,12 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
     step(88, "Reading local prices from Shopify Markets");
     localPrices = await buildLocalPrices(admin, settings, info, products, result.items, keptAt, feedItems, signal);
   }
+  // Multi-language (optional): translated titles and descriptions per country.
+  let translations: Translations | null = null;
+  if (translationsGranted(granted) && settings.power.multiLanguage) {
+    step(90, "Reading your Shopify translations");
+    translations = await buildTranslations(admin, settings, info, products, result.items, keptAt, feedItems, signal);
+  }
   step(92, "Saving your feed");
   // Paused: admin screens refresh, but Google keeps the frozen copy (if there is one).
   const keepFrozen = settings.paused && (await hasStoredXml(feed.id));
@@ -305,7 +323,7 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
       lastIssuesJson: JSON.stringify(stats.issues),
       lastGeneratedAt: generatedAt,
       itemsGz: gzipJson(compactItems),
-      ...(xmlGz ? { xmlGz, localPricesGz: packLocalPrices(localPrices) } : {}),
+      ...(xmlGz ? { xmlGz, localPricesGz: packLocalPrices(localPrices), translationsGz: packTranslations(translations) } : {}),
       lastTruncated: truncated,
       // A product change that arrived while we were reading products isn't in this feed yet.
       isStale: (lastChange.get(shop) ?? 0) > startedAt,
@@ -315,6 +333,57 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   rememberItems(shop, generatedAt.getTime(), compactItems);
   // Feed health over time (Analytics chart, Home alerts). A failure here never fails the sync.
   await recordHealth(shop, healthOf(compactItems)).catch((err) => console.warn(`[feed] health history: ${errorSummary(err)}`));
+}
+
+/**
+ * Translated title and description per product for each country's language (Shopify translations),
+ * and the language's store URL. Languages the store hasn't published are left out. A failure here
+ * leaves every country in the feed language; it never fails the sync.
+ */
+async function buildTranslations(
+  admin: Admin,
+  settings: FeedSettings,
+  info: { domain: string },
+  products: ShopifyProduct[],
+  items: GoogleItem[],
+  keptAt: number[],
+  feedItems: GoogleItem[],
+  signal: AbortSignal,
+): Promise<Translations | null> {
+  try {
+    const base = `https://${info.domain}`;
+    const locales = await fetchShopLocales(admin);
+    const primary = locales.find((l) => l.primary)?.locale ?? settings.language;
+    const published = new Map(locales.map((l) => [l.locale.toLowerCase(), l]));
+    const wanted = Object.entries(languagesWanted(settings, primary)).filter(([, l]) => published.has(l.toLowerCase()));
+    const langs = [...new Set(wanted.map(([, l]) => l))].slice(0, MAX_LANGUAGES);
+    if (!langs.length) return null;
+    const texts = await fetchProductTranslations(admin, langs, signal);
+    const byId = new Map(products.map((p) => [lastId(p.id), p]));
+    const out: Translations = { base, countries: {}, products: {} };
+    for (const lang of langs) {
+      const tr = texts.get(lang);
+      const map: Record<string, ProductText> = {};
+      const seen = new Set<string>();
+      feedItems.forEach((final, k) => {
+        if (seen.has(final.item_group_id)) return;
+        seen.add(final.item_group_id);
+        const p = byId.get(items[keptAt[k]].item_group_id);
+        const t = p && tr?.get(p.id);
+        const text = p && t ? productText(p, t, settings) : null;
+        if (text) map[final.item_group_id] = text;
+      });
+      out.products[lang] = map;
+    }
+    for (const [country, lang] of wanted) {
+      if (langs.includes(lang)) out.countries[country] = { lang, root: languageRoot(published.get(lang.toLowerCase()), base) };
+    }
+    return out;
+  } catch (err) {
+    if (signal.aborted) throw err;
+    console.warn(`[feed] translations: ${errorSummary(err)}`);
+    return null;
+  }
 }
 
 /**

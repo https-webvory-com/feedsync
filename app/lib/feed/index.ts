@@ -10,7 +10,7 @@ export * from "./integrations.js";
 export * from "./powertools.js";
 export * from "./channels.js";
 export * from "./editable.js";
-export { mapProduct, lastId } from "./mapper.js";
+export { mapProduct, lastId, stripHtml } from "./mapper.js";
 export { applyRules, ruleMatches } from "./rules.js";
 export { checkItem, READY_SCORE } from "./health.js";
 export { googleXmlChunks, toGoogleXml, toTsv, xmlHeader, itemXml, XML_FOOTER } from "./xml.js";

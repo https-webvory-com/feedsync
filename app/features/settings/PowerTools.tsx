@@ -380,7 +380,9 @@ function usePower({ value, onChange }: PrefProps) {
   return [s, (patch: Partial<PowerSettings>) => onChange({ power: { ...s, ...patch } })] as const;
 }
 
-const PER_COUNTRY_NOTE = "Saved now. Applied when per-country feeds launch with Shopify Markets sync.";
+const LANGUAGE_NOTE =
+  "Translations come from Shopify on every sync (up to 5 languages). In Merchant Center, add each country's own feed URL and set its language.";
+const LANGUAGE_CONNECT_NOTE = "Saved now. Connect translations to send them; until then every country gets the feed language.";
 const LOCAL_PRICE_NOTE = "Local prices come from Shopify Markets on every sync. Up to 10 countries get local prices.";
 const CONNECT_NOTE = "Saved now. Connect Shopify Markets to send local prices; until then every country gets the store currency.";
 
@@ -447,10 +449,37 @@ export function CurrencySettings(
   );
 }
 
+/** What the loader sends about Shopify translations (lib/translations.server.ts). */
+export interface TranslationsInfo {
+  granted: boolean;
+  /** Published store languages. */
+  locales: { locale: string; name: string; primary: boolean }[];
+  /** In the stored feed, per country: language and translated product count. */
+  live: Record<string, { lang: string; products: number }>;
+}
+
 /** Power tools > Multi-language: content language per target country (from Shopify translations). */
-export function LanguageSettings(props: PrefProps) {
+export function LanguageSettings(
+  props: PrefProps & { translations: TranslationsInfo | null; connecting: boolean; onConnect: () => void },
+) {
   const [s, set] = usePower(props);
-  const options = LANGUAGE_CODES.map((c) => ({ value: c, label: languageName(c) }));
+  const info = props.translations;
+  const granted = info?.granted ?? false;
+  const primary = info?.locales.find((l) => l.primary)?.locale ?? props.value.language;
+  // Connected: the store's own published languages. Otherwise the common list (saved for later).
+  const options =
+    granted && info?.locales.length
+      ? info.locales.map((l) => ({ value: l.locale, label: l.primary ? `${l.name} · main language` : l.name }))
+      : LANGUAGE_CODES.map((c) => ({ value: c, label: languageName(c) }));
+  const status = (code: string) => {
+    const lang = s.languages[code] ?? props.value.language;
+    if (lang.toLowerCase() === primary.toLowerCase()) return { tone: "neutral", text: "Main language" };
+    if (!granted) return null;
+    if (!info?.locales.some((l) => l.locale.toLowerCase() === lang.toLowerCase())) return { tone: "warning", text: "Not published in your store" };
+    const live = info.live[code];
+    if (live?.lang === lang) return { tone: "success", text: `${live.products.toLocaleString("en-US")} products translated` };
+    return { tone: "info", text: "After next sync" };
+  };
   return (
     <div className="fs-settings-form">
       <SettingsCard
@@ -458,9 +487,16 @@ export function LanguageSettings(props: PrefProps) {
         icon="language"
         tone="info"
         heading="Language per country"
-        badge="Coming soon"
+        badge={granted ? undefined : "Needs translations access"}
         description="Send titles and descriptions in each country's language, using your Shopify translations."
-        learnMore={LANGUAGE_HELP}
+        learnMore={granted ? LANGUAGE_HELP : undefined}
+        action={
+          granted ? undefined : (
+            <s-button variant="primary" icon="language" loading={props.connecting || undefined} onClick={props.onConnect}>
+              Connect translations
+            </s-button>
+          )
+        }
       >
         <SwitchRow
           label={s.multiLanguage ? "Multi-language feed is on" : "Multi-language feed is off"}
@@ -472,24 +508,30 @@ export function LanguageSettings(props: PrefProps) {
         />
         {s.multiLanguage && (
           <div className="fs-country-prefs">
-            {props.value.targetCountries.map((code) => (
-              <div key={code} className="fs-country-pref">
-                <CountryFlag code={code} />
-                <span className="fs-country-pref__name">{countryName(code)}</span>
-                <div className="fs-country-pref__control">
-                  <Dropdown
-                    label={`Language for ${countryName(code)}`}
-                    labelHidden
-                    value={s.languages[code] ?? props.value.language}
-                    options={options}
-                    onChange={(lang) => set({ languages: { ...s.languages, [code]: lang } })}
-                  />
+            {props.value.targetCountries.map((code) => {
+              const st = s.multiLanguage ? status(code) : null;
+              return (
+                <div key={code} className="fs-country-pref">
+                  <CountryFlag code={code} />
+                  <span className="fs-country-pref__name">
+                    {countryName(code)}
+                    {st && <span className={`fs-pill fs-tone-${st.tone} fs-country-pref__status`}>{st.text}</span>}
+                  </span>
+                  <div className="fs-country-pref__control">
+                    <Dropdown
+                      label={`Language for ${countryName(code)}`}
+                      labelHidden
+                      value={s.languages[code] ?? props.value.language}
+                      options={options}
+                      onChange={(lang) => set({ languages: { ...s.languages, [code]: lang } })}
+                    />
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
-        <s-text color="subdued">{PER_COUNTRY_NOTE}</s-text>
+        <s-text color="subdued">{granted ? LANGUAGE_NOTE : LANGUAGE_CONNECT_NOTE}</s-text>
       </SettingsCard>
     </div>
   );

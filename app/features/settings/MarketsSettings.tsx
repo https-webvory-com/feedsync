@@ -105,7 +105,10 @@ export function MarketsSettings(p: MarketsSettingsProps) {
               <span className="fs-labels__country">
                 <CountryFlag code={code} size={24} />
                 <span>
-                  {countryName(code)} <span className="fs-labels__lang">· {languageName(settings.language)}</span>
+                  {countryName(code)}{" "}
+                  <span className="fs-labels__lang">
+                    · {languageName(settings.power.multiLanguage ? (settings.power.languages[code] ?? settings.language) : settings.language)}
+                  </span>
                 </span>
               </span>
               <span className="fs-pill fs-tone-info">{feedLabelFor(settings, code)}</span>

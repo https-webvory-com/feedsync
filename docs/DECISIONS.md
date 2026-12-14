@@ -178,3 +178,6 @@ Newest first. Each entry: date, decision, why.
   confirmation appears where the merchant is looking.
 - **2026-12-14 — One fixed display locale (en-US) for numbers and dates.** The admin UI is English, and
   server and browser must render the same text or React re-renders the whole page on load. Enforced by lint.
+- **2026-12-14 — Multi-language from the store's own Shopify translations, applied per country feed.** No
+  machine translation: merchants control the wording, and the landing page (/fr/) shows the same text Google
+  sees. Text stored per product (not per variant) to keep large catalogs small; capped at 5 languages.

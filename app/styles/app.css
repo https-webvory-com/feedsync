@@ -1775,7 +1775,8 @@ s-page > s-banner:hover {
   border: 1px solid var(--fs-border);
   border-radius: var(--fs-radius);
 }
-.fs-country-pref__name { font-weight: 500; color: #303030; }
+.fs-country-pref__name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 500; color: #303030; }
+.fs-country-pref__status { font-weight: 450; }
 .fs-country-pref__control { min-width: 170px; }
 
 .fs-steps { display: flex; flex-direction: column; gap: 8px; }
