@@ -28,6 +28,7 @@ import {
 } from "../lib/savedViews.server";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
 import { timeAgo } from "../lib/format";
 import {
   GooglePerformanceCards,
@@ -227,7 +228,7 @@ export default function ProductsPage() {
       >
         Download XML
       </s-button>
-      <ConnectGoogleModal />
+      {GOOGLE_CONNECT_ENABLED && <ConnectGoogleModal />}
 
       {!d.hasSnapshot && !d.syncError && <FirstSyncState progress={d.syncProgress} />}
       <SyncBanner
@@ -247,7 +248,7 @@ export default function ProductsPage() {
             syncing={d.syncing}
           />
 
-          <GooglePerformanceCards />
+          {GOOGLE_CONNECT_ENABLED && <GooglePerformanceCards />}
 
           <ProductIndexTable
             rows={d.rows}

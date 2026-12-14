@@ -973,3 +973,14 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
 - `npm install` needs `--legacy-peer-deps` here (npm "edgesOut" error); `package-lock.json` is gitignored.
 - Not covered: live Shopify queries (Markets, translations, orders) and billing approval; those need a dev store.
 - Verified: test, typecheck, lint, build.
+
+## 56. Review-readiness: hide Google sign-in, privacy policy, landing page (2026-12-14)
+- `app/lib/flags.ts` > `GOOGLE_CONNECT_ENABLED = false`. While false, all "Connect Google" entry points are gone:
+  Settings > Account Google Merchant Center + Google Ads cards, Analytics Google performance + "From Google" problems tab,
+  Products Google performance cards, "Sync Google statuses", the Google status views and the Shipping "Copy shipping
+  from Shopify" button / "Not synced" badges. The code stays; flip the flag when Google sign-in ships.
+- New public page `/privacy` (`app/routes/privacy.tsx`): what is read (products; optional Markets, translations, order
+  totals), what is kept, who sees it, deletion on uninstall / shop redact, rights, contact. Company name and contact
+  email come from `COMPANY_NAME` and `SUPPORT_EMAIL` (`.env.example`); without an email it points to the App Store listing.
+- Landing page `/` no longer has the Shopify template text; real FeedSync copy and a privacy link.
+- Verified: typecheck, lint, build, `/privacy` and `/` return 200 on the built server.

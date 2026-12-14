@@ -1,5 +1,6 @@
 import { BrandButton, showModal } from "../../components/BrandButton";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 import { Dropdown } from "../../components/Dropdown";
 import { SettingsCard } from "./SettingsCard";
 import { CopyButton } from "../../components/CopyButton";
@@ -80,50 +81,54 @@ export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }
         )}
       </SettingsCard>
 
-      <SettingsCard
-        id="merchant-center"
-        icon="store-online"
-        tone="info"
-        heading="Google Merchant Center"
-        description="Where Google reviews your products. Connect to see approvals and issues here."
-      >
-        {google?.configured ? (
-          <>
-            <GoogleAccountRow
-              user={merchantUser}
-              loading={google.pending === "google_connect"}
-              onSignIn={google.onConnect}
-              onDisconnect={conn ? google.onDisconnect : undefined}
-              disconnecting={google.pending === "google_disconnect"}
-            />
-            {conn ? <MerchantAccountPicker google={google} /> : <AccountField label="Merchant Center account" connected={false} />}
-          </>
-        ) : (
-          <>
-            <GoogleAccountRow user={null} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
-            <AccountField label="Merchant Center account" connected={false} />
-          </>
-        )}
-        <s-checkbox label="Copy shipping settings from Shopify" checked disabled={!conn?.merchantId} />
-      </SettingsCard>
+      {GOOGLE_CONNECT_ENABLED && (
+        <>
+        <SettingsCard
+          id="merchant-center"
+          icon="store-online"
+          tone="info"
+          heading="Google Merchant Center"
+          description="Where Google reviews your products. Connect to see approvals and issues here."
+        >
+          {google?.configured ? (
+            <>
+              <GoogleAccountRow
+                user={merchantUser}
+                loading={google.pending === "google_connect"}
+                onSignIn={google.onConnect}
+                onDisconnect={conn ? google.onDisconnect : undefined}
+                disconnecting={google.pending === "google_disconnect"}
+              />
+              {conn ? <MerchantAccountPicker google={google} /> : <AccountField label="Merchant Center account" connected={false} />}
+            </>
+          ) : (
+            <>
+              <GoogleAccountRow user={null} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
+              <AccountField label="Merchant Center account" connected={false} />
+            </>
+          )}
+          <s-checkbox label="Copy shipping settings from Shopify" checked disabled={!conn?.merchantId} />
+        </SettingsCard>
 
-      <SettingsCard
-        id="google-ads"
-        icon="chart-line"
-        tone="magic"
-        heading="Google Ads"
-        description="See clicks, cost and conversions from Shopping campaigns."
-      >
-        <GoogleAccountRow user={adsUser} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
-        <AccountField label="Google Ads account" connected={!!adsUser} />
-      </SettingsCard>
+        <SettingsCard
+          id="google-ads"
+          icon="chart-line"
+          tone="magic"
+          heading="Google Ads"
+          description="See clicks, cost and conversions from Shopping campaigns."
+        >
+          <GoogleAccountRow user={adsUser} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
+          <AccountField label="Google Ads account" connected={!!adsUser} />
+        </SettingsCard>
+        </>
+      )}
 
       <SettingsCard
         id="feed-url"
         icon="link"
         tone="success"
-        heading="Add your feed by hand"
-        description="Works today: add this URL in Merchant Center under Products > Data sources."
+        heading={GOOGLE_CONNECT_ENABLED ? "Add your feed by hand" : "Your feed URL"}
+        description="Add this URL in Merchant Center under Products > Data sources."
       >
         <code className="fs-code">{feedUrl}</code>
         <s-stack direction="inline" gap="small">

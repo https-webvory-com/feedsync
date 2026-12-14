@@ -4,6 +4,7 @@ import { IconTile, Meter } from "../../components/ui";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import type { CachedIssueSummary } from "../../lib/feed/types";
 import { arrowNav } from "../../components/a11y";
+import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 
 type Tab = "error" | "warning" | "google";
 
@@ -19,7 +20,7 @@ export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; 
   const tabs: { value: Tab; label: string; count?: number }[] = [
     { value: "error", label: "Errors", count: errors.length },
     { value: "warning", label: "Warnings", count: warnings.length },
-    { value: "google", label: "From Google" },
+    ...(GOOGLE_CONNECT_ENABLED ? [{ value: "google" as const, label: "From Google" }] : []),
   ];
 
   return (

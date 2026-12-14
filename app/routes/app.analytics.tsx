@@ -13,6 +13,7 @@ import { ORDERS_SCOPES, hasScopes } from "../lib/optionalScopes";
 import { timeAgo } from "../lib/format";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
 import { countryName } from "../features/settings/locales";
 import { flagUrl } from "../features/settings/CountryFlag";
 import {
@@ -158,7 +159,9 @@ export default function AnalyticsPage() {
         <>
           <SyncBanner syncing={d.syncing} progress={d.syncProgress} syncError={d.syncError} onRetry={refresh} />
 
-          <GooglePerformance period={period} country={country} countries={countryOptions} onChange={setFilters} />
+          {GOOGLE_CONNECT_ENABLED && (
+            <GooglePerformance period={period} country={country} countries={countryOptions} onChange={setFilters} />
+          )}
 
           <s-section accessibilityLabel="Sales">
             <SalesCard
@@ -194,7 +197,7 @@ export default function AnalyticsPage() {
           </s-section>
         </>
       )}
-      <ConnectGoogleModal />
+      {GOOGLE_CONNECT_ENABLED && <ConnectGoogleModal />}
     </s-page>
   );
 }

@@ -1,5 +1,6 @@
 import { Dropdown } from "../../components/Dropdown";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 
 export interface ProductToolbarProps {
   currency: string | null;
@@ -28,9 +29,11 @@ export function ProductToolbar({ currency, lastSynced, syncing }: ProductToolbar
         </s-text>
       </s-stack>
       <s-stack direction="inline" gap="small">
-        <s-button icon="refresh" commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
-          Sync Google statuses
-        </s-button>
+        {GOOGLE_CONNECT_ENABLED && (
+          <s-button icon="refresh" commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
+            Sync Google statuses
+          </s-button>
+        )}
         <s-button icon="external" href={MERCHANT_CENTER_DIAGNOSTICS} target="_blank">
           Merchant Center issues
         </s-button>

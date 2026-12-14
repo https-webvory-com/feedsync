@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 import { STATUS_META, type ProductView } from "./productQuery";
 import { arrowNav } from "../../components/a11y";
 
@@ -95,13 +96,15 @@ export function ViewTabs(props: ViewTabsProps) {
       </span>
 
       <s-menu id={MORE_MENU_ID} accessibilityLabel="More views">
-        <s-section heading="Google status">
-          {GOOGLE_STATUSES.map((status) => (
-            <s-button key={status} commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
-              {status}
-            </s-button>
-          ))}
-        </s-section>
+        {GOOGLE_CONNECT_ENABLED && (
+          <s-section heading="Google status">
+            {GOOGLE_STATUSES.map((status) => (
+              <s-button key={status} commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
+                {status}
+              </s-button>
+            ))}
+          </s-section>
+        )}
         <s-section>
           <s-button
             icon="delete"

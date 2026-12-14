@@ -184,3 +184,7 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Vitest for automated tests, with a fake DB instead of a real one.** Fast (2s), runs anywhere,
   and the feed logic (what Google sees) is the part that must never silently break. `npm test` goes through
   `scripts/test.mjs` because of the Windows drive-letter case issue. Live Shopify calls stay manual.
+- **2026-12-14 — Google connect hidden behind one flag for review.** Reviewers reject dead-end "Coming soon"
+  buttons. One constant (`GOOGLE_CONNECT_ENABLED`) hides every entry point and keeps the code for later.
+- **2026-12-14 — Privacy policy served by the app at `/privacy`.** One place to edit, always matches the app's
+  real data use. Contact details come from env vars so no made-up address is ever published.

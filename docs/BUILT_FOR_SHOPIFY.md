@@ -53,5 +53,8 @@ Status: ✅ met · 🔄 partly · ❌ not yet · 📈 needs live traffic
 | Protected customer data level 1 requested in Dev Dashboard (orders, for Analytics > Sales) | ⬜ |
 | No API deprecated within 90 days (`ProductVariant.barcode` / `.image` replaced by `barcodes` / `media`, 2026-12-14) | ✅ |
 | Billing through Shopify | ❌ |
-| Privacy policy, support contact, help docs | ❌ |
+| Privacy policy page `/privacy` (needs `COMPANY_NAME` + `SUPPORT_EMAIL` set on the live server; enter the URL in the Dev Dashboard) | 🟡 |
+| Support contact + help docs (in-app Help page exists) | 🟡 |
+| No dead-end "Coming soon" Google buttons (`GOOGLE_CONNECT_ENABLED = false`) | ✅ |
+| Landing page (`/`) has real copy, no template text | ✅ |
 | Review screencast in English, test instructions | ❌ |

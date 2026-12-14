@@ -40,6 +40,7 @@ import type { FeedSettings } from "../lib/feed/settings";
 import { ITEM_ID_FORMATS } from "../lib/feed/integrations";
 import { timeAgo } from "../lib/format";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
+import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
 import { useSyncPolling } from "../components/sync";
 import {
   disconnectGoogle,
@@ -636,7 +637,7 @@ export default function SettingsPage() {
           Discard
         </button>
       </SaveBar>
-      <ConnectGoogleModal />
+      {GOOGLE_CONNECT_ENABLED && <ConnectGoogleModal />}
 
       {/* Plain divs (not s-stack) so the tabs and menu can stick while the page scrolls. */}
       <div className="fs-settings-page">
