@@ -235,13 +235,13 @@ export default function ProductDetailPage() {
         <s-section heading={variants.length > 1 ? "Variants" : "What Google gets"}>
           <div className={`fs-pd-variants${variants.length > 1 ? "" : " fs-pd-variants--single"}`}>
             {variants.length > 1 && (
-              <div className="fs-pd-vlist" role="listbox" aria-label="Variants">
+              <div className="fs-pd-vlist" role="group" aria-label="Variants">
                 {variants.map((v, i) => (
                   <button
                     key={v.variantId}
                     type="button"
-                    role="option"
-                    aria-selected={i === selected}
+                    aria-pressed={i === selected}
+                    aria-label={`${v.name}, ${STATUS_META[v.status].label}, score ${v.score}`}
                     className={`fs-pd-vrow fs-tone-${STATUS_META[v.status].tone}`}
                     onClick={() => setSelected(i)}
                   >

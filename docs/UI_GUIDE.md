@@ -41,8 +41,8 @@ Keep it light (owner, 2026-12-11): radius 8px (6px small), shadows barely visibl
 (`--fs-shadow`, `--fs-shadow-hover`), hover moves at most 1–2px, scale at most 1.05,
 accent strip 2px. Small, quiet interactions over big effects.
 Polaris card and banner shadows are lightened through `--p-shadow-container-f4125` and
-`--p-shadow-banner-f4125` in `app.css`. The suffix is tied to the Polaris build; re-check it
-(search the Polaris bundle for `--p-shadow-container-`) after a Polaris upgrade.
+`--p-shadow-banner-*` in `app.css` (2.0: `-6e076`; 1.x `-f4125` kept). The suffix is tied to the
+Polaris build; re-check it (search the Polaris bundle for `--p-shadow-container-`) after a Polaris upgrade.
 Hover everywhere: smooth 220 ms transition (`--fs-ease`) and a light shadow (`--fs-shadow-hover`).
 Page-level Polaris cards and banners get the hover shadow too (host-element CSS in `app.css`);
 large cards never move, small cards lift 1px.
@@ -75,8 +75,12 @@ Google-only data (performance, approval statuses, markets) is never faked: show 
 disabled-looking option and open `ConnectGoogleModal` until the Google connection exists.
 
 ## Polaris version
-The app loads `polaris.js` (Polaris 1.x) through `AppProvider`; validate components against
-App Home **v1.0**. Moving to Polaris 2 (matches the new admin) is an open decision.
+**Polaris 2** (since 2026-12-14): `app/polaris.ts` holds the URL (`polaris-2.js`, latest 2.x), used by
+`shopifyApp({ polarisUrl })` (preload header), `AppProvider polarisUrl` and the login page; keep all
+three the same. Types: `@shopify/polaris-types` 2.0.0. Polaris 2 looks the same as 1.x in today's admin
+and takes the new look (Inter-style ShopifyInter font, pill buttons, headings above cards) in the
+updated admin. Check both appearances (dev store with feature preview `new_admin_design`).
+Private `--p-*` variables change suffix per release (1.x `-f4125`, 2.0 `-6e076`).
 
 FeedSync uses **Shopify Polaris Web Components (`<s-*>`)** provided by `@shopify/shopify-app-react-router` and typed via `@shopify/polaris-types`.
 
@@ -99,7 +103,7 @@ Every page route uses `<s-page heading="...">` with:
 ## Navigation (`app/routes/app.tsx`)
 
 Screens are designed from scratch, one at a time (ROADMAP Phase 1).
-- `/app` — **Home** ✅ new design: health ring hero, KPI cards, Top fixes, Get listed on Google guide
+- `/app` — **Home** ✅ setup guide (`.fs-ob-*`, steps tick themselves off), health ring hero, KPI cards, Top fixes
 - `/app/products` — **Products** ✅ new design (colourful status cards)
 - `/app/channels` — **Channels** ✅ marketplace cards (`.fs-ch-*`: letter-mark tiles, country chips,
   URL rows), channel page with save bar and sticky setup steps, custom feeds list with modals

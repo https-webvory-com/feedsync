@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import { STATUS_META, type ProductView } from "./productQuery";
+import { arrowNav } from "../../components/a11y";
 
 export interface SavedViewTab {
   id: string;
@@ -48,7 +49,7 @@ export function ViewTabs(props: ViewTabsProps) {
   };
 
   return (
-    <div className="fs-tabs" role="tablist" aria-label="Product views">
+    <div className="fs-tabs" role="tablist" tabIndex={-1} onKeyDown={arrowNav} aria-label="Product views">
       {STATUS_TABS.map((tab) => {
         const selected = !activeSaved && view === tab.view;
         return (

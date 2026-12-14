@@ -150,3 +150,6 @@ Newest first. Each entry: date, decision, why.
   can't nest connections under variants; running both at once kept sync time down (197 s vs 264 s).
 - **2026-12-14 — Rule preview uses a 50-product live sample, not the whole catalog.** Fast enough to
   update while typing (~50 ms after the first call) and says plainly that it is a sample.
+- **2026-12-14 — Move to Polaris 2 now.** Stable since 2026-10-22, no component or prop changes from
+  1.1 (visual release only), required for Built for Shopify by 2027-05-01, and it gives the app the new
+  admin look automatically. One URL in `app/polaris.ts` for server preload, AppProvider and login.

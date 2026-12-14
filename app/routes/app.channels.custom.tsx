@@ -18,6 +18,7 @@ import {
   IdFormatFields,
   UtmFields,
 } from "../features/channels/ChannelControls";
+import { arrowNav } from "../components/a11y";
 
 const FORM_MODAL = "custom-feed-form";
 const URLS_MODAL = "custom-feed-urls";
@@ -189,7 +190,7 @@ export default function CustomFeedsPage() {
               value={draft.name}
               onInput={(e) => set({ name: e.currentTarget.value })}
             />
-            <div className="fs-segmented" role="radiogroup" aria-label="File format">
+            <div className="fs-segmented" role="radiogroup" tabIndex={-1} onKeyDown={arrowNav} aria-label="File format">
               {(["xml", "csv"] as FeedFormat[]).map((fmt) => (
                 <button key={fmt} type="button" role="radio" aria-checked={draft.format === fmt} onClick={() => set({ format: fmt })}>
                   {fmt.toUpperCase()}

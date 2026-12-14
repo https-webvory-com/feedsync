@@ -8,8 +8,9 @@ import { useFetcher, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
-import { publicOrigin } from "../lib/channels.server";
-import { getFeedSummary, startSync, stopSync } from "../lib/feed.server";
+import { getFeedFetches, publicOrigin } from "../lib/channels.server";
+import { getFeedSummary, startSync, stopSync, updateOnboarding } from "../lib/feed.server";
+import { parseFeedSettings } from "../lib/feed";
 import { saveFeedback, shouldAskFeedback } from "../lib/feedback.server";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { StatCard, StatGrid } from "../components/ui";
@@ -18,17 +19,30 @@ import { countItems } from "../features/products";
 import {
   FeedbackCard,
   HomeHero,
-  SetupGuideCard,
+  OnboardingGuide,
   TopFixesCard,
+  type GuideStepId,
 } from "../features/home";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const [summary, askFeedback] = await Promise.all([
+  const [summary, askFeedback, fetches] = await Promise.all([
     getFeedSummary(session.shop),
     shouldAskFeedback(session.shop),
+    getFeedFetches(session.shop),
   ]);
   const counts = countItems(summary.compactItems);
+  const settings = parseFeedSettings(summary.feed.settingsJson);
+  const marked = settings.onboarding.done;
+  const channelsOn =
+    Object.entries(settings.channels).filter(([id, c]) => id !== "google" && c.enabled).length + settings.customFeeds.length;
+  const guideDone: Record<GuideStepId, boolean> = {
+    sync: summary.itemCount > 0,
+    fix: summary.hasSnapshot && counts.blocked === 0,
+    google: !!fetches.google || marked.includes("google"),
+    settings: marked.includes("settings"),
+    channels: channelsOn > 0 || marked.includes("channels"),
+  };
 
   return {
     hasSnapshot: summary.hasSnapshot,
@@ -46,6 +60,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     topIssues: summary.issues.slice(0, 5),
     feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     askFeedback,
+    guide: {
+      hidden: settings.onboarding.hidden,
+      done: guideDone,
+      googleRead: fetches.google ? timeAgo(new Date(fetches.google)) : null,
+      channelsOn,
+    },
   };
 };
 
@@ -64,6 +84,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     };
   }
 
+  if (form.get("intent") === "guide_mark") {
+    await updateOnboarding(session.shop, { step: String(form.get("step")), done: form.get("done") === "true" });
+    return { message: "" };
+  }
+  if (form.get("intent") === "guide_hidden") {
+    const hidden = form.get("hidden") === "true";
+    await updateOnboarding(session.shop, { hidden });
+    return { message: hidden ? "Setup guide hidden. Bring it back from the top of Home." : "" };
+  }
+
   if (form.get("intent") === "stop_sync") {
     await stopSync(session.shop);
     return { message: "" }; // the polling toast says "Sync stopped"
@@ -77,6 +107,7 @@ export default function HomePage() {
   const d = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const feedbackFetcher = useFetcher<typeof action>();
+  const guideFetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const refreshing = fetcher.state !== "idle" || d.syncing;
   const refresh = () => fetcher.submit({ intent: "refresh" }, { method: "post" });
@@ -88,6 +119,10 @@ export default function HomePage() {
     if (fetcher.state === "idle" && fetcher.data?.message)
       shopify.toast.show(fetcher.data.message);
   }, [fetcher.state, fetcher.data, shopify]);
+
+  useEffect(() => {
+    if (guideFetcher.state === "idle" && guideFetcher.data?.message) shopify.toast.show(guideFetcher.data.message);
+  }, [guideFetcher.state, guideFetcher.data, shopify]);
 
   useEffect(() => {
     if (feedbackFetcher.state === "idle" && feedbackFetcher.data)
@@ -113,6 +148,11 @@ export default function HomePage() {
       >
         Refresh feed
       </s-button>
+      {d.guide.hidden && (
+        <s-button slot="secondary-actions" icon="list-bulleted" onClick={() => guideFetcher.submit({ intent: "guide_hidden", hidden: "false" }, { method: "post" })}>
+          Setup guide
+        </s-button>
+      )}
 
       {!d.hasSnapshot ? (
         d.syncError ? (
@@ -134,6 +174,21 @@ export default function HomePage() {
             onStop={stop}
             stopping={stopping}
           />
+          {!d.guide.hidden && (
+            <OnboardingGuide
+              done={d.guide.done}
+              itemCount={d.itemCount}
+              blocked={d.counts.blocked}
+              feedUrl={d.feedUrl}
+              googleRead={d.guide.googleRead}
+              channelsOn={d.guide.channelsOn}
+              syncing={refreshing}
+              pending={guideFetcher.state !== "idle" && guideFetcher.formData?.get("intent") === "guide_mark" ? String(guideFetcher.formData.get("step")) : null}
+              onSync={refresh}
+              onMark={(step, done) => guideFetcher.submit({ intent: "guide_mark", step, done: String(done) }, { method: "post" })}
+              onHide={() => guideFetcher.submit({ intent: "guide_hidden", hidden: "true" }, { method: "post" })}
+            />
+          )}
           <HomeContent d={d} />
           {showFeedback && <FeedbackCard onSubmit={sendFeedback} />}
         </>
@@ -201,11 +256,7 @@ function HomeContent({
 
       <TopFixesCard issues={d.topIssues} itemCount={d.itemCount} />
 
-      <SetupGuideCard
-        feedUrl={d.feedUrl}
-        synced={d.itemCount > 0}
-        noBlocked={d.counts.blocked === 0}
-      />
+
     </>
   );
 }

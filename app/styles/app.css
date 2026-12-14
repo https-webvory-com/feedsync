@@ -49,6 +49,9 @@ html {
  * overrides stop applying and Polaris' default (heavier) shadow returns. Nothing breaks.
  */
 :root {
+  /* Polaris 2.0 (suffix -6e076); -f4125 was Polaris 1.x. Re-check after each Polaris upgrade. */
+  --p-shadow-container-6e076: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --p-shadow-banner-6e076: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
   --p-shadow-container-f4125: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
   --p-shadow-banner-f4125: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
 }
@@ -2508,7 +2511,7 @@ s-page > s-banner:hover {
 .fs-pd-vrow + .fs-pd-vrow { border-top: 1px solid var(--fs-border); }
 .fs-pd-vrow:hover { background: #fafafa; }
 .fs-pd-vrow:focus-visible { outline: 2px solid var(--fs-focus); outline-offset: -2px; }
-.fs-pd-vrow[aria-selected="true"] { border-left-color: var(--fs-info-solid); background: var(--fs-info-bg); }
+.fs-pd-vrow[aria-pressed="true"] { border-left-color: var(--fs-info-solid); background: var(--fs-info-bg); }
 .fs-pd-vrow .fs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fs-solid); }
 .fs-pd-vrow__name { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .fs-pd-vrow__meta { color: var(--fs-text-subdued); font-size: 12px; white-space: nowrap; }
@@ -2641,3 +2644,130 @@ s-page > s-banner:hover {
 .fs-rule-example__meta { color: var(--fs-text-subdued); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-rule-example__before { color: var(--fs-text-subdued); text-decoration: line-through; text-decoration-color: #c9c9c9; overflow-wrap: anywhere; }
 .fs-rule-example__after { padding: 2px 6px; border-radius: 4px; background: var(--fs-success-bg); color: var(--fs-success-fg); align-self: flex-start; overflow-wrap: anywhere; }
+
+/* ---------- Home setup guide ---------- */
+.fs-ob { display: flex; flex-direction: column; gap: 12px; }
+.fs-ob__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fs-ob__titles { display: flex; flex-direction: column; gap: 2px; }
+.fs-ob__title { font-size: 18px; font-weight: 650; }
+.fs-ob__steps { display: flex; flex-direction: column; border: 1px solid var(--fs-border); border-radius: var(--fs-radius); overflow: hidden; }
+.fs-ob-step + .fs-ob-step { border-top: 1px solid var(--fs-border); }
+.fs-ob-step.is-open { background: #fcfcfc; }
+.fs-ob-step__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 220ms var(--fs-ease);
+}
+.fs-ob-step__head:hover { background: #fafafa; }
+.fs-ob-step__head:focus-visible { outline: 2px solid var(--fs-focus); outline-offset: -2px; }
+.fs-ob-step__head[aria-expanded="true"] .fs-help-chev { transform: rotate(180deg); }
+.fs-ob-step__marker {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1.5px dashed #b5b5b5;
+  border-radius: 50%;
+  color: var(--fs-text-subdued);
+  font-size: 12px;
+  font-weight: 700;
+  transition: background-color 300ms var(--fs-ease), border-color 300ms var(--fs-ease);
+}
+.fs-ob-step.is-done .fs-ob-step__marker { border: 0; background: var(--fs-success-solid); color: #fff; animation: fs-pop 400ms var(--fs-ease) both; }
+.fs-ob-step.is-done .fs-ob-step__marker s-icon { color: #fff; }
+.fs-ob-step__text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.fs-ob-step__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+.fs-ob-step.is-done .fs-ob-step__title { color: var(--fs-text-subdued); }
+.fs-ob-step__done { color: var(--fs-success-fg); font-size: 12px; }
+.fs-ob-step__body { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px 52px; animation: fs-help-in 220ms var(--fs-ease) both; }
+@media (max-width: 640px) { .fs-ob-step__body { padding-inline-start: 14px; } }
+.fs-ob-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fs-ob-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-inline-start: 18px; color: #303030; }
+
+/* Setup guide v2 (owner: Home content was pushed down): one compact strip, details on demand. */
+.fs-ob { gap: 0; }
+.fs-ob__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.fs-ob__titles { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: 2px 10px; min-width: 190px; }
+.fs-ob__title { font-size: 15px; font-weight: 650; }
+.fs-ob__count { color: var(--fs-text-subdued); font-size: 12px; }
+.fs-ob__meter { grid-column: 1 / -1; margin-top: 4px; }
+.fs-ob__chips { display: flex; flex: 1; flex-wrap: wrap; gap: 6px; }
+.fs-ob-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--fs-border);
+  border-radius: 999px;
+  background: #fff;
+  color: #303030;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 220ms var(--fs-ease), background-color 220ms var(--fs-ease);
+}
+.fs-ob-chip:hover { border-color: #c9c9c9; background: #fafafa; }
+.fs-ob-chip:focus-visible { outline: 2px solid var(--fs-focus); outline-offset: 2px; }
+.fs-ob-chip[aria-expanded="true"] { border-color: var(--fs-info-solid); background: var(--fs-info-bg); }
+.fs-ob-chip.is-next { border-color: #8a8a8a; font-weight: 600; }
+.fs-ob-chip.is-done { color: var(--fs-text-subdued); }
+.fs-ob-chip__marker {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px dashed #b5b5b5;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+.fs-ob-chip.is-next .fs-ob-chip__marker { border-style: solid; border-color: #303030; }
+.fs-ob-chip.is-done .fs-ob-chip__marker { border: 0; background: var(--fs-success-solid); color: #fff; }
+.fs-ob-chip.is-done .fs-ob-chip__marker s-icon { color: #fff; }
+.fs-ob__end { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.fs-ob__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  background: #fcfcfc;
+  animation: fs-help-in 220ms var(--fs-ease) both;
+}
+.fs-ob__detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 650; }
+
+/* Text for screen readers only. */
+.fs-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[role="tablist"]:focus, [role="radiogroup"]:focus { outline: none; }
+
+/*
+ * Accessibility (WCAG 2.1 AA, 2.4.7): every button and link of ours shows a focus ring for keyboard
+ * users. Classes with their own :focus-visible style keep it (more specific). Polaris components draw
+ * their own inside their shadow DOM.
+ */
+button:focus-visible,
+a:focus-visible,
+[role="switch"]:focus-visible {
+  outline: 2px solid var(--fs-focus);
+  outline-offset: 2px;
+}

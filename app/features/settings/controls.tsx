@@ -1,4 +1,5 @@
 import { IconTile, type Tone } from "../../components/ui";
+import { arrowNav } from "../../components/a11y";
 
 /**
  * Settings controls: compact option cards (radio) and a switch row. Plain buttons with ARIA
@@ -28,7 +29,7 @@ export function ChoiceCards<T extends string>({
   return (
     <div className="fs-choice-group">
       <span className="fs-choice-group__label">{label}</span>
-      <div className="fs-choices" role="radiogroup" aria-label={label}>
+      <div className="fs-choices" role="radiogroup" tabIndex={-1} onKeyDown={arrowNav} aria-label={label}>
         {options.map((o) => (
           <button
             key={o.value}

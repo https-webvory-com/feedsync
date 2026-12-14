@@ -8,6 +8,8 @@ import {
   googleXmlChunks,
   lastId,
   parseFeedSettings,
+  ONBOARDING_STEPS,
+  type OnboardingStep,
   type FeedSettings,
   READY_SCORE,
   type CachedFeedItem,
@@ -614,6 +616,7 @@ export async function saveFeedSettings(shop: string, input: unknown) {
   next.blocklist = previous.blocklist;
   next.channels = previous.channels;
   next.customFeeds = previous.customFeeds;
+  next.onboarding = previous.onboarding;
   // The opt-out clock starts when the merchant switches to it, not on every save.
   next.optOutSince =
     next.newProducts === "out" ? (previous.newProducts === "out" ? previous.optOutSince : undefined) ?? new Date().toISOString() : undefined;
@@ -1020,4 +1023,22 @@ export async function previewRule(admin: Admin, shop: string, input: unknown): P
   if (longTitles) preview.warnings.push(`${longTitles} titles go over 150 characters; Google cuts them off.`);
   if (emptied) preview.warnings.push(`${emptied} values become empty. Check {tokens} the products may not have.`);
   return { ok: true, preview };
+}
+
+// ---------------------------------------------------------------------------
+// Home setup guide
+// ---------------------------------------------------------------------------
+
+/** Marks a guide step done by hand (or not), or hides / shows the guide. No feed rebuild. */
+export async function updateOnboarding(shop: string, change: { step?: string; done?: boolean; hidden?: boolean }) {
+  const feed = await getOrCreateFeed(shop);
+  const settings = parseFeedSettings(feed.settingsJson);
+  const o = settings.onboarding;
+  if (change.step && (ONBOARDING_STEPS as readonly string[]).includes(change.step)) {
+    const step = change.step as OnboardingStep;
+    o.done = change.done === false ? o.done.filter((s) => s !== step) : [...new Set([...o.done, step])];
+  }
+  if (typeof change.hidden === "boolean") o.hidden = change.hidden;
+  await db.feed.update({ where: { id: feed.id }, data: { settingsJson: JSON.stringify(settings) }, select: { id: true } });
+  return o;
 }

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { IconTile, Meter } from "../../components/ui";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import type { CachedIssueSummary } from "../../lib/feed/types";
+import { arrowNav } from "../../components/a11y";
 
 type Tab = "error" | "warning" | "google";
 
@@ -31,7 +32,7 @@ export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; 
             <span className="fs-an-card__sub">Fix the top ones first for the biggest win</span>
           </span>
         </span>
-        <div className="fs-segmented" role="tablist" aria-label="Problem type">
+        <div className="fs-segmented" role="tablist" tabIndex={-1} onKeyDown={arrowNav} aria-label="Problem type">
           {tabs.map((t) => (
             <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} onClick={() => setTab(t.value)}>
               {t.label}

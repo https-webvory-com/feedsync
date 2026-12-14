@@ -12,6 +12,7 @@ import { CountryFlag } from "./CountryFlag";
 import { SettingsCard } from "./SettingsCard";
 import { SwitchRow } from "./controls";
 import { LANGUAGE_CODES, countryName, languageName } from "./locales";
+import { arrowNav } from "../../components/a11y";
 
 const BLOCKLIST_MODAL_ID = "blocklist-rule-modal";
 const EXCLUDED_COUNTRY_HELP = "https://support.google.com/merchants/answer/9837523";
@@ -341,7 +342,7 @@ export function ImportExport(p: ImportExportProps) {
           <s-text color="subdued">Nothing yet.</s-text>
         ) : (
           <div className="fs-activity">
-            <div className="fs-segmented" role="tablist" aria-label="Show">
+            <div className="fs-segmented" role="tablist" tabIndex={-1} onKeyDown={arrowNav} aria-label="Show">
               {(["all", "import", "export"] as const).map((f) => (
                 <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
                   {f === "all" ? "All" : f === "import" ? "Imports" : "Exports"}
@@ -405,7 +406,7 @@ export function CurrencySettings(props: PrefProps & { storeCurrency: string | nu
               <div key={code} className="fs-country-pref">
                 <CountryFlag code={code} />
                 <span className="fs-country-pref__name">{countryName(code)}</span>
-                <div className="fs-segmented" role="radiogroup" aria-label={`Currency for ${countryName(code)}`}>
+                <div className="fs-segmented" role="radiogroup" tabIndex={-1} onKeyDown={arrowNav} aria-label={`Currency for ${countryName(code)}`}>
                   <button
                     type="button"
                     role="radio"

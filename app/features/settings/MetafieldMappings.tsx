@@ -9,6 +9,7 @@ import {
 import { Dropdown } from "../../components/Dropdown";
 import { ShopifySyncButton } from "../../components/ShopifySyncButton";
 import { SettingsCard } from "./SettingsCard";
+import { arrowNav } from "../../components/a11y";
 
 const MAPPING_MODAL_ID = "metafield-mapping-modal";
 const MANUAL = "__manual";
@@ -87,7 +88,7 @@ export function MetafieldMappings(p: MetafieldMappingsProps) {
 
       {p.mappings.length > 0 ? (
         <div className="fs-map-list">
-          <div className="fs-segmented" role="tablist" aria-label="Show">
+          <div className="fs-segmented" role="tablist" tabIndex={-1} onKeyDown={arrowNav} aria-label="Show">
             {(["all", "product", "variant"] as const).map((f) => (
               <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
                 {f === "all" ? "All" : f === "product" ? "Products" : "Variants"}
@@ -198,7 +199,7 @@ function MappingModal({
   return (
     <s-modal id={MAPPING_MODAL_ID} heading={draft.id ? "Edit metafield" : "Add metafield"}>
       <s-stack direction="block" gap="base">
-        <div className="fs-segmented" role="radiogroup" aria-label="Metafield belongs to">
+        <div className="fs-segmented" role="radiogroup" tabIndex={-1} onKeyDown={arrowNav} aria-label="Metafield belongs to">
           {(["product", "variant"] as const).map((o) => (
             <button
               key={o}

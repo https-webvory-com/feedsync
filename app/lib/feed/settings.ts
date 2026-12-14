@@ -53,6 +53,23 @@ export interface FeedSettings {
   channels: ChannelsSettings;
   /** Channels > Custom feeds for other platforms. Own actions only. */
   customFeeds: CustomFeed[];
+  /** Home setup guide: steps the merchant marked done, and whether the guide is hidden. Own actions only. */
+  onboarding: Onboarding;
+}
+
+export const ONBOARDING_STEPS = ["sync", "fix", "google", "settings", "channels"] as const;
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+export interface Onboarding {
+  done: OnboardingStep[];
+  hidden: boolean;
+}
+
+function parseOnboarding(v: unknown): Onboarding {
+  const o = (v && typeof v === "object" ? v : {}) as Partial<Onboarding>;
+  return {
+    done: Array.isArray(o.done) ? ONBOARDING_STEPS.filter((s) => (o.done as unknown[]).includes(s)) : [],
+    hidden: o.hidden === true,
+  };
 }
 
 export const AI_FIELDS = ["title", "description", "highlights", "details", "age_gender", "brand"] as const;
@@ -122,6 +139,7 @@ export const DEFAULT_FEED_SETTINGS: FeedSettings = {
   power: DEFAULT_POWER,
   channels: DEFAULT_CHANNELS,
   customFeeds: [],
+  onboarding: { done: [], hidden: false },
 };
 
 export const MAX_IMAGE_POSITION = 10;
@@ -166,6 +184,7 @@ export function parseFeedSettings(input: unknown): FeedSettings {
     power: parsePower(s.power, targets),
     channels: parseChannels(s.channels, targets),
     customFeeds: parseCustomFeeds(s.customFeeds, targets),
+    onboarding: parseOnboarding(s.onboarding),
   };
 }
 

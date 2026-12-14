@@ -74,6 +74,7 @@ import {
   ShippingSettings,
   SyncSettings,
 } from "../features/settings";
+import { arrowNav } from "../components/a11y";
 
 type Tab = "feed" | "account" | "customization" | "integration" | "power";
 type Page = "configuration" | "actions" | "shipping" | "markets" | "sync";
@@ -544,7 +545,7 @@ export default function SettingsPage() {
       {/* Plain divs (not s-stack) so the tabs and menu can stick while the page scrolls. */}
       <div className="fs-settings-page">
         <div className="fs-settings-tabs">
-          <div className="fs-tabs fs-tabs--page" role="tablist" aria-label="Settings">
+          <div className="fs-tabs fs-tabs--page" role="tablist" tabIndex={-1} onKeyDown={arrowNav} aria-label="Settings">
             {TABS.map((t) => (
               <button
                 key={t.id}

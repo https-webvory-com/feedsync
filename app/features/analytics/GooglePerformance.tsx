@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import { IconTile, StatCard, StatGrid } from "../../components/ui";
+import { arrowNav } from "../../components/a11y";
 
 export const PERIODS = [
   { value: "7", label: "Last 7 days" },
@@ -112,7 +113,7 @@ const label = (m: Metric) => METRICS.find((x) => x.value === m)?.label ?? m;
 
 function MetricSwitch({ label: aria, value, onChange }: { label: string; value: Metric; onChange: (m: Metric) => void }) {
   return (
-    <div className="fs-segmented" role="radiogroup" aria-label={aria}>
+    <div className="fs-segmented" role="radiogroup" tabIndex={-1} onKeyDown={arrowNav} aria-label={aria}>
       {METRICS.map((m) => (
         <button
           key={m.value}

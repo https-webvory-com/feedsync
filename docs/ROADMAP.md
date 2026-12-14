@@ -14,8 +14,7 @@ Status: ✅ done · 🔄 in progress · ⏳ next · ⬜ later
 Goal: an admin that feels like a first-class part of Shopify. Follows [UI_GUIDE.md](./UI_GUIDE.md).
 - ✅ Competitor (Nabu) analysed → FEATURE_RESEARCH.md
 - ⬜ Information architecture: final nav, pages, and what each page answers
-- ⬜ Onboarding: setup guide on the homepage (connect → first feed → submit to Google),
-  with progress and dismiss
+- ✅ Onboarding: Home setup guide, 5 steps that tick themselves off from real data, progress, hide (2026-12-14)
 - ✅ Design layer: colours, hover, animation (app/styles/app.css, components/ui.tsx)
 - ✅ Home: health ring, next best action, KPI cards, Top fixes, setup guide with feed URL
 - ✅ Products: health funnel cards, index table, filters, sort, bulk exclude/include
@@ -27,13 +26,13 @@ Goal: an admin that feels like a first-class part of Shopify. Follows [UI_GUIDE.
   per-channel countries, UTM and IDs, last read (2026-12-14). Next: custom field mapping, orders count
 - ✅ Help: searchable FAQ (49 answers, 9 topics) with links into the app, Ask us (2026-12-14).
   Next: support email / chat, help videos
-- ⬜ Decide: move to Polaris 2
+- ✅ Polaris 2: moved (stable since 2026-10-22; BFS deadline 2027-05-01) (2026-12-14). Visual check in the new admin open
 - ✅ Rules: live preview on a sample of products (match counts, before → after, warnings) (2026-12-14)
 - ✅ Feed URL: copy (Home, Channels), regenerate (Settings > Feed actions) and Merchant Center steps (2026-12-14)
 - ⬜ Settings: contextual save bar (App Bridge) on every form
 - ⬜ Loading skeletons, empty states, toasts, error states on every page
 - ⬜ Mobile check of every page (Shopify mobile app)
-- ⬜ Accessibility pass (WCAG 2.1 AA)
+- ✅ Accessibility pass (WCAG 2.1 AA): keyboard, roles, focus, contrast (2026-12-14); manual screen-reader run still open
 
 ## Phase 2 — Competitor parity ⬜
 Features the competitor has that we lack. Filled in from FEATURE_RESEARCH.md.

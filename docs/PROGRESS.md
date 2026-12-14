@@ -705,3 +705,69 @@ Products layout). Product names on Products now open it; "Edit in Shopify" is on
 - Tested on the dev store: brand suffix 50/50 products, 657 variants; price < 500 label 45/50; tag
   "women" → gender 2/50; long title warning; empty value refused. First preview 1.5 s, then ~50 ms.
 - Help: the feed rules answer mentions the preview. Verified: typecheck, lint, build.
+
+---
+
+## 40. Commit (2026-12-14)
+- Commit `9892a8d` pushed to `main` on GitHub: sections 30–39 (Google sign-in, Analytics, Channels, Help,
+  product page, feed URL regenerate, deprecated API fix, rule preview). Checked before commit: no `.env`,
+  no SQLite database, no keys in the diff.
+
+---
+
+## 41. Home setup guide (onboarding) (2026-12-14)
+- `features/home/OnboardingGuide.tsx` replaces the old "Get listed on Google" aside card (removed).
+  Full-width card at the top of Home: "Set up FeedSync", "N of 5 done · about 10 minutes", progress
+  meter, hide (×). Steps, one open at a time (the first one left):
+  1. Bring in your products: done when variants are synced (Sync now button).
+  2. Fix blocked variants: done when none are blocked (Review blocked variants).
+  3. Add your feed to Google Merchant Center: 3 short steps, feed URL, Copy, Open Merchant Center,
+     "I've added it"; ticks itself off when Google first fetches the feed (fetch log).
+  4. Check countries and language: Open feed settings, "Looks good".
+  5. Reach more shoppers (optional): done when any channel or custom feed is on, or Skip.
+  Done steps show a green check with what happened ("Google read your feed 3 h ago"); hand-marked steps
+  can be marked not done. All done → "You're all set". Hidden → "Setup guide" button at the top of Home.
+- State in `settings.onboarding` (`done` hand-marked steps, `hidden`), kept by the Settings save bar;
+  `updateOnboarding()`; Home action intents `guide_mark`, `guide_hidden` (own fetcher, so Refresh feed
+  doesn't spin).
+- Help: "How do I get my products on Google?" points to the guide.
+- Verified: typecheck, lint, build; save logic tested on the dev DB (mark / unmark / bad step ignored /
+  hide / survives a settings save), settings restored.
+- Redesign (same day, owner: Home content was pushed too far down): the guide is now one compact strip
+  (~80 px): title + "N of 5 done" + meter, five step chips in a row (done = green check, next = bold),
+  and the next step's action as the main button (e.g. "Fix 3,015 blocked", "Add feed to Google") with ×.
+  A chip opens that step's details in a panel underneath; closed by default. Verified: typecheck, lint, build.
+
+---
+
+## 42. Accessibility pass (WCAG 2.1 AA) (2026-12-14)
+- **Keyboard:** our own tab lists and radio groups (Settings tabs, Products views, Analytics metric
+  switch, Top problems tabs, segmented controls, choice cards, currency radios, custom feed format)
+  now move with arrow keys, Home and End (`arrowNav` in `components/a11y.ts`; container `tabIndex=-1`).
+- **Roles fixed:** setup guide chips are disclosure buttons (`aria-expanded`), not tabs; the product
+  page variant list is a group of `aria-pressed` buttons with "name, status, score" labels (status was
+  colour-only), not a listbox without keyboard support. Screen-reader text for guide chips
+  (", done" / ", next step"), class `.fs-visually-hidden`.
+- **Focus:** global focus ring for every button / link / switch of ours (classes with their own ring
+  keep it); no ring on the keyboard containers themselves.
+- **Contrast:** 20 custom text/background pairs measured, all pass AA (lowest: subdued text 5.3:1 on
+  the selected variant row; Bing mark 3.9:1 as large text). Decorative ghost rows excluded.
+- Already in place and checked: `lang="en"`, alt text on images, labelled fields, `aria-live` on
+  search results, rule preview and chart readout, all motion off under reduced motion.
+- Not covered here (needs a person with a screen reader / the mobile app): a full manual run.
+- Verified: typecheck, lint (jsx-a11y), build.
+
+---
+
+## 43. Polaris 2 (2026-12-14)
+- Sources: shopify.dev "Update your app for Polaris 2", changelog "Polaris 2.0 is now stable"
+  (2026-10-22), web components versioning. Polaris 2.0 removes or renames nothing; it is a visual
+  release that adopts the updated admin look. Built for Shopify deadline: 2027-05-01.
+- Changes: `app/polaris.ts` (`polaris-2.js`) used by `shopifyApp({ polarisUrl })`, `AppProvider
+  polarisUrl` and the login page script; `@shopify/polaris-types` 1.0.1 → 2.0.0 (exact). Private shadow
+  variables updated to the 2.0 suffix `-6e076` (1.x names kept). Already on
+  `@shopify/shopify-app-react-router` 3.0.2 and Node 22, so no framework upgrade was needed.
+- Verified: typecheck with 2.0 types (no component or prop errors), lint, build; dev server sends
+  `polaris-2.js` in the preload Link header and the login page loads it.
+- Still to do (owner): look at the app in the updated admin (dev store with feature preview
+  `new_admin_design`) and in today's admin.

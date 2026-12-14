@@ -40,7 +40,9 @@ export const FAQ: FaqCategory[] = [
       },
       {
         q: "How do I get my products on Google?",
-        a: ["Three steps. Most stores finish in about ten minutes."],
+        a: [
+          "Follow the setup guide at the top of Home: it ticks steps off by itself as you go (it notices when Google first reads your feed). In short:",
+        ],
         steps: [
           "Open FeedSync once. Your products sync automatically in the background.",
           "Fix anything marked Blocked on the Products page. Google rejects those items.",
