@@ -1,22 +1,31 @@
-# Every push to main: check the code against a real Postgres, then deploy it to the live server.
-# One-time setup: docs/DEPLOY.md. Run it by hand from the Actions tab with "Run workflow".
-name: Check and deploy
+# Every push to main: verify the code against a real Postgres, then release it on the production server.
+# Same shape and secrets as the Ecomreview pipeline. One-time setup: docs/DEPLOY.md.
+name: Deploy FeedSync
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Run release checks without deploying
+        required: true
+        default: true
+        type: boolean
 
-# One deploy at a time; a newer push waits for the running one instead of cutting it off mid-migration.
+permissions:
+  contents: read
+
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: feedsync-production
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Test, typecheck, lint, build
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -33,68 +42,78 @@ jobs:
     env:
       DATABASE_URL: postgresql://feedsync:feedsync@localhost:5432/feedsync
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+      - uses: actions/checkout@v4
         with:
-          node-version: 22
-
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       # package-lock.json is not committed; --legacy-peer-deps avoids npm's peer resolution error here.
-      - name: Install
-        run: npm install --legacy-peer-deps --no-audit --no-fund
-
-      - name: Database migrations on a fresh Postgres
-        run: npx prisma generate && npx prisma migrate deploy
-
-      - name: Tests
-        run: npm test
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npx eslint app
-
-      - name: Build
-        run: npm run build
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run typecheck
+      - run: npx eslint app
+      - run: npm test
+      - run: npm run build
 
   deploy:
-    name: Deploy to the live server
-    needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: verify
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_only != true) }}
     runs-on: ubuntu-latest
-    steps:
-      - name: Check the deploy secrets are set
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          APP_DIR: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          missing=""
-          [ -n "$HOST" ] || missing="$missing DEPLOY_HOST"
-          [ -n "$USER" ] || missing="$missing DEPLOY_USER"
-          [ -n "$KEY" ] || missing="$missing DEPLOY_SSH_KEY"
-          [ -n "$APP_DIR" ] || missing="$missing DEPLOY_PATH"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing (see docs/DEPLOY.md)"
-            exit 1
-          fi
 
-      - name: Pull the new code and run scripts/deploy.sh on the server
+    steps:
+      - name: Deploy to production server
+        uses: appleboy/ssh-action@v1.2.2
         env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          PORT: ${{ secrets.DEPLOY_PORT }}
-          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          APP_DIR: ${{ secrets.DEPLOY_PATH }}
-          RESTART_CMD: ${{ secrets.DEPLOY_RESTART_CMD }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -p "${PORT:-22}" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
-            "$USER@$HOST" \
-            "cd '$APP_DIR' && git fetch --quiet origin main && git checkout --quiet main && git merge --ff-only origin/main && RESTART_CMD='$RESTART_CMD' bash scripts/deploy.sh"
+          VERIFIED_COMMIT: ${{ github.sha }}
+          RESTART_CMD: ${{ secrets.SERVER_RESTART_CMD }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          envs: VERIFIED_COMMIT,RESTART_CMD
+
+          script: |
+            set -eu
+
+            case "${VERIFIED_COMMIT:-}" in
+              ""|*[!0-9a-f]*) echo "Invalid verified commit." >&2; exit 1 ;;
+            esac
+            if [ "${#VERIFIED_COMMIT}" -ne 40 ]; then
+              echo "Invalid verified commit length." >&2
+              exit 1
+            fi
+
+            cd /root/feedsync
+            git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+            main_commit=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+            if [ "$main_commit" != "$VERIFIED_COMMIT" ]; then
+              echo "Origin main advanced. Release skipped for $VERIFIED_COMMIT." >&2
+              exit 1
+            fi
+
+            branch=$(git symbolic-ref --quiet --short HEAD || true)
+            changes=$(git status --porcelain=v1 --untracked-files=no)
+            if [ "$branch" != main ] || [ -n "$changes" ]; then
+              echo "The production checkout must be a clean main branch." >&2
+              exit 1
+            fi
+            previous_commit=$(git rev-parse --verify HEAD)
+            if ! git merge-base --is-ancestor "$previous_commit" "$VERIFIED_COMMIT"; then
+              echo "The production checkout cannot fast-forward to $VERIFIED_COMMIT." >&2
+              exit 1
+            fi
+            git merge --ff-only "$VERIFIED_COMMIT"
+            if [ "$(git rev-parse --verify HEAD)" != "$VERIFIED_COMMIT" ]; then
+              echo "The checkout does not match the verified commit." >&2
+              exit 1
+            fi
+            printf 'Building verified commit %s from %s\n' "$VERIFIED_COMMIT" "$previous_commit"
+
+            # install, prisma generate, build, prisma migrate deploy, restart (pm2 "feedsync" or SERVER_RESTART_CMD)
+            RESTART_CMD="${RESTART_CMD:-}" bash scripts/deploy.sh
+            printf 'Release commands completed for %s\n' "$VERIFIED_COMMIT"
 
       - name: Check the live site answers with the new code
         run: |
@@ -105,5 +124,5 @@ jobs:
             if [ "$home" = "200" ] && [ "$privacy" = "200" ]; then exit 0; fi
             sleep 10
           done
-          echo "::error::The live site did not come back with the new code. Check the app logs on the server."
+          echo "::error::The live site did not come back with the new code. Check pm2 logs on the server."
           exit 1

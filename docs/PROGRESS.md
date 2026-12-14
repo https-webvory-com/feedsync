@@ -1007,3 +1007,7 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
 - `.gitattributes`: `*.sh` always LF so the script runs on Linux.
 - Setup for the server person: docs/DEPLOY.md (deploy key, SSH key, GitHub secrets, pm2/systemd).
 - Verified: workflow YAML parses, `bash -n scripts/deploy.sh`. Not run yet: needs the GitHub secrets.
+- Update (same day): the workflow now follows the Ecomreview pipeline: secrets `SERVER_HOST`, `SERVER_USER`,
+  `SERVER_SSH_KEY` (+ optional `SERVER_RESTART_CMD`), `appleboy/ssh-action@v1.2.2`, a "verify only" manual run,
+  and the release is refused unless the server's clean `main` fast-forwards to the exact verified commit.
+  App folder `/root/feedsync`. Verify still runs the migrations on Postgres 16, tests and lint.

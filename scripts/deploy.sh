@@ -28,7 +28,8 @@ elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files feedsync.
   systemctl list-unit-files feedsync.service | grep -q feedsync; then
   sudo systemctl restart feedsync
 else
-  echo "No restart method found. Set DEPLOY_RESTART_CMD (docs/DEPLOY.md), e.g. 'pm2 reload <name>'." >&2
+  echo "No pm2 process named feedsync. Set SERVER_RESTART_CMD (docs/DEPLOY.md), e.g. 'pm2 reload <name> --update-env'." >&2
+  command -v pm2 >/dev/null 2>&1 && pm2 list >&2
   exit 1
 fi
 
