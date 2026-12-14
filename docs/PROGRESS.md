@@ -829,3 +829,56 @@ Products layout). Product names on Products now open it; "Edit in Shopify" is on
   `s-section`, `s-banner`, `s-box` themselves (2.0 and 1.x names); our own card shadows lighter.
 - Help: answers for custom feed columns and feed health / alerts.
 - Verified: typecheck, lint, build.
+
+## 48. Commit (2026-12-14)
+- Pushed to `main`: sections 45–47 (testing guide link, Edit for Google, health history, alerts, custom
+  columns, light shadows). `.env` and the SQLite database stay ignored; no keys in the diff.
+
+## 49. App Store listing + privacy policy drafts (2026-12-14)
+- Listing draft (Claude doc): https://claude.ai/artifact/T3sXMZqam1jnF9k1puDWbP — name, subtitle, introduction,
+  details (all within limits), 8 features, 6 screenshots with captions, search terms, pricing placeholder,
+  reviewer testing steps, open items (live server, billing, privacy URL, support email, Google sign-in hidden or working).
+- Privacy policy draft (Claude doc): https://claude.ai/artifact/4hmRMGFu6iANhwTBvsWbZr — written from the real
+  schema and code (what is stored, no customer data, sharing via feed URLs, deletion on uninstall / shop redact).
+  [Brackets] = company name, address, hosting provider and region, support email, log retention.
+
+---
+
+## 50. Billing and plans (2026-12-14)
+Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan, own stores free.
+- Nabu (Dec 2026, App Store + LetsMetrix): Explorer free (100 products, 1 country), Grow $39.90/mo,
+  Advanced $99.90/mo, Plus $249.90/mo; yearly ~17–20% off; 14-day trials.
+- **Ours** (`lib/plans.ts`, the one place to change prices/limits): Free (100 products, 1 country,
+  3 rules, Google only, daily), Grow $29.99/mo or $299/yr (unlimited products/countries/rules,
+  metafields, import/export, blocklist, 2 marketplaces, 1 custom feed, daily), Advanced $79.99 / $799
+  (4 marketplaces, 5 custom feeds + own columns, hourly, headless / ID formats / reviews, Flow), Plus
+  $199.99 / $1,999 (unlimited, instant updates, priority support). 14-day trial on paid plans.
+- **Billing** (`lib/billing.server.ts`): Shopify Billing API (`shopifyApp({ billing: BILLING_CONFIG })`,
+  6 subscriptions "Grow Monthly" … "Plus Yearly"). Plan cached in `settings.billing`, refreshed from
+  Shopify on admin pages at most every 10 min (forced on Plans). Development stores and
+  `BILLING_TEST=true` get test charges.
+- **Owner stores free:** `FREE_SHOPS` env (comma-separated myshopify domains) → plan "Owner", every
+  feature, never billed. `.env` has the dev store for now; the owner adds the 5 store domains.
+- **Limits enforced on the server:** sync (first N products, countries, rules, metafields, blocklist,
+  integrations dropped when not in the plan), feed freshness and change-driven syncs (plan's refresh),
+  settings save (countries, refresh, integrations capped with a note), rules / metafields / blocklist /
+  import / export / Flow, channels (enable refused over the limit; feed URLs of channels or custom feeds
+  over the limit answer 402), custom feeds and columns.
+- **UI:** Plans page (`/app/plans`, nav "Plans"): current plan + usage, monthly / yearly (2 months free),
+  four plan cards (Advanced marked "Most popular"), trial / upgrade / switch buttons, switch-to-Free
+  with confirm; owner banner. Home: plan strip (plan, usage, Upgrade; product-cap warning). Settings >
+  Account shows the real plan. "Plan and up" banners on locked Settings pages. Upgrade toasts everywhere.
+- **Nav:** Home is the app's home link (`rel="home"`): the app name opens it, no separate Home item.
+- Tested on the dev DB: Free plan refuses a marketplace, a 4th rule, a custom feed and metafields, and
+  caps 3 countries + instant to 1 country + daily with notes; owner store allows all. Settings and
+  rules restored. Not testable from the terminal: Shopify's charge approval page (needs a store that
+  is not in FREE_SHOPS, with test charges).
+- Help answers updated (cost, update frequency, product limit). Verified: typecheck, lint, build.
+- Home plan strip redesign (owner: the "Owner" badge looked like a big button): one slim card that opens
+  Plans; icon, "<Plan> plan" + small tag, one line; owner: three check chips (unlimited products, all
+  marketplaces, instant updates); other plans: usage with thin meters; "Upgrade" / "See plans" + chevron.
+  Hover: tinted background and tone outline, icon tilt, chevron slides; keyboard focus ring.
+- Setup guide steps redesign (owner: round pills looked poor): a connected stepper; 24 px dots joined by a
+  2 px line that turns green up to the last done step; done = green dot with check, next = dark dot with a
+  soft pulse and bold label, others = light grey with number; hover tints the step and grows the dot;
+  the open step is tinted blue. Narrow screens show the stepper on its own row with only the next / open label.

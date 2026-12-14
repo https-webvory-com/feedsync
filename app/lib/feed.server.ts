@@ -3,6 +3,7 @@ import db from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import {
   buildFeed,
+  DEFAULT_INTEGRATIONS,
   EDITABLE_FIELDS,
   type EditableField,
   checkItem,
@@ -36,6 +37,8 @@ import {
   type FeedIssue,
 } from "./feed";
 import { healthOf, recordHealth } from "./history.server";
+import { planOf } from "./billing.server";
+import { cheapestPlanWith, effectiveRefresh, upgradeMessage } from "./plans";
 import { errorSummary, gunzipChunks, gunzipJson, gzipChunks, gzipJson, gzipStream } from "./gzip.server";
 import { fetchGrantedScopes, fetchProductById, fetchProductSample, fetchProducts, fetchShopInfo } from "./products.server";
 
@@ -182,13 +185,20 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   const step = (percent: number, label: string) => setProgress(shop, percent, label);
   const feed = await getOrCreateFeed(shop);
   const settings = parseFeedSettings(feed.settingsJson);
+  // Plan limits (lib/plans.ts): features a plan doesn't include are left out of the feed, so a
+  // downgrade takes effect on the next sync.
+  const limits = planOf(shop, settings.billing).limits;
+  if (!limits.metafields) settings.mappings = [];
+  if (!limits.blocklist) settings.blocklist = [];
+  if (!limits.integrations) settings.integrations = DEFAULT_INTEGRATIONS;
+  if (limits.countries !== null) settings.targetCountries = settings.targetCountries.slice(0, limits.countries);
   // Metaobject values need an optional scope; without it, read the metafield's own value.
   let mappings = settings.mappings;
   if (mappings.some((m) => m.metaobjectField)) {
     const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
     if (!granted.includes("read_metaobjects")) mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
   }
-  const [info, { products, truncated }] = await Promise.all([
+  const [info, { products: allProducts, truncated }] = await Promise.all([
     fetchShopInfo(admin),
     fetchProducts(admin, {
       mappings,
@@ -201,6 +211,8 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
       },
     }),
   ]);
+  // Plans with a product limit get the first N active products.
+  const products = limits.products !== null ? allProducts.slice(0, limits.products) : allProducts;
   signal.throwIfAborted();
   step(82, "Checking products for Google");
 
@@ -209,7 +221,7 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   const result = buildFeed(
     products,
     { shopDomain: info.domain, currency: info.currency, settings },
-    { filter, rules: settings.rulesEnabled ? parseRules(feed.rulesJson) : [] },
+    { filter, rules: settings.rulesEnabled ? parseRules(feed.rulesJson).slice(0, limits.rules ?? undefined) : [] },
   );
 
   const compactItems: CachedFeedItem[] = result.checked.map(({ item, score, issues }) => ({
@@ -485,7 +497,7 @@ async function hasStoredXml(feedId: string) {
  */
 export async function getFeedXmlGz(feed: FeedMeta): Promise<Uint8Array | null> {
   const settings = parseFeedSettings(feed.settingsJson);
-  const rule = REFRESH_RULES[settings.refresh];
+  const rule = REFRESH_RULES[effectiveRefresh(settings.refresh, planOf(feed.shop, settings.billing).limits)];
   const age = feed.lastGeneratedAt ? Date.now() - feed.lastGeneratedAt.getTime() : Infinity;
   const staleFromChange = rule.followChanges && feed.isStale && age >= MIN_REGEN_INTERVAL_MS;
   const fresh = age < rule.maxAgeMs && !staleFromChange;
@@ -526,7 +538,8 @@ async function scheduleChangeSync(shop: string) {
   const feed = await db.feed.findUnique({ where: { shop }, select: { settingsJson: true, lastGeneratedAt: true } });
   if (!feed) return;
   const settings = parseFeedSettings(feed.settingsJson);
-  if (settings.paused || !REFRESH_RULES[settings.refresh].followChanges) return;
+  const refresh = effectiveRefresh(settings.refresh, planOf(shop, settings.billing).limits);
+  if (settings.paused || !REFRESH_RULES[refresh].followChanges) return;
   const nextAllowed = (feed.lastGeneratedAt?.getTime() ?? 0) + MIN_REGEN_INTERVAL_MS;
   const delay = Math.max(CHANGE_DEBOUNCE_MS, nextAllowed - Date.now());
   changeTimers.set(
@@ -626,10 +639,24 @@ export async function getFeedSettings(shop: string) {
 }
 
 /** Save feed settings and rebuild the feed with them in the background. */
-export async function saveFeedSettings(shop: string, input: unknown) {
+export async function saveFeedSettings(shop: string, input: unknown): Promise<{ settings: FeedSettings; notes: string[] }> {
   const feed = await getOrCreateFeed(shop);
   const previous = parseFeedSettings(feed.settingsJson);
   const next = parseFeedSettings(input);
+  const limits = planOf(shop, previous.billing).limits;
+  const notes: string[] = [];
+  if (limits.countries !== null && next.targetCountries.length > limits.countries) {
+    next.targetCountries = next.targetCountries.slice(0, limits.countries);
+    notes.push(upgradeMessage(`More than ${limits.countries} target ${limits.countries === 1 ? "country" : "countries"}`, cheapestPlanWith((l) => l.countries === null)));
+  }
+  if (effectiveRefresh(next.refresh, limits) !== next.refresh) {
+    next.refresh = effectiveRefresh(next.refresh, limits);
+    notes.push(upgradeMessage("Faster feed updates", cheapestPlanWith((l) => l.refresh !== "daily")));
+  }
+  if (!limits.integrations && JSON.stringify(next.integrations) !== JSON.stringify(previous.integrations)) {
+    next.integrations = previous.integrations;
+    notes.push(upgradeMessage("Headless links, ID formats, reviews and Flow", cheapestPlanWith((l) => l.integrations)));
+  }
   // Changed only by their own actions (setFeedPaused, rules and mapping actions).
   next.paused = previous.paused;
   next.rulesEnabled = previous.rulesEnabled;
@@ -638,6 +665,7 @@ export async function saveFeedSettings(shop: string, input: unknown) {
   next.channels = previous.channels;
   next.customFeeds = previous.customFeeds;
   next.onboarding = previous.onboarding;
+  next.billing = previous.billing;
   // The opt-out clock starts when the merchant switches to it, not on every save.
   next.optOutSince =
     next.newProducts === "out" ? (previous.newProducts === "out" ? previous.optOutSince : undefined) ?? new Date().toISOString() : undefined;
@@ -650,7 +678,7 @@ export async function saveFeedSettings(shop: string, input: unknown) {
     select: { id: true },
   });
   if (feedChanged) startSync(shop);
-  return next;
+  return { settings: next, notes };
 }
 
 /** Pause freezes what Google gets; resume rebuilds the feed right away. */
@@ -722,6 +750,10 @@ export async function saveRule(shop: string, input: unknown): Promise<Result> {
   const rules = parseRules(feed.rulesJson);
   const at = rules.findIndex((r) => r.id === rule.id);
   if (at === -1 && rules.length >= MAX_RULES) return { ok: false, message: `You can have up to ${MAX_RULES} rules` };
+  const ruleLimit = planOf(shop, parseFeedSettings(feed.settingsJson).billing).limits.rules;
+  if (at === -1 && ruleLimit !== null && rules.length >= ruleLimit) {
+    return { ok: false, message: upgradeMessage(`More than ${ruleLimit} feed rules`, cheapestPlanWith((l) => l.rules === null)) };
+  }
   if (at === -1) rules.push(rule);
   else rules[at] = rule;
   await updateFeed(shop, { rulesJson: JSON.stringify(rules) });
@@ -756,6 +788,9 @@ export async function saveMapping(shop: string, input: unknown): Promise<Result>
   const mapping = parseMapping(input);
   if (!mapping) return { ok: false, message: "Choose a metafield and an attribute" };
   const feed = await getOrCreateFeed(shop);
+  if (!planOf(shop, parseFeedSettings(feed.settingsJson).billing).limits.metafields) {
+    return { ok: false, message: upgradeMessage("Metafields", cheapestPlanWith((l) => l.metafields)) };
+  }
   const { mappings } = parseFeedSettings(feed.settingsJson);
   const others = mappings.filter((m) => m.id !== mapping.id);
   if (others.some((m) => m.attribute === mapping.attribute && m.owner === mapping.owner)) {
@@ -780,6 +815,9 @@ export const deleteMapping = (shop: string, id: string) =>
 
 export async function saveBlocklistRule(shop: string, input: unknown): Promise<Result> {
   const feed = await getOrCreateFeed(shop);
+  if (!planOf(shop, parseFeedSettings(feed.settingsJson).billing).limits.blocklist) {
+    return { ok: false, message: upgradeMessage("The blocklist", cheapestPlanWith((l) => l.blocklist)) };
+  }
   const { blocklist, targetCountries } = parseFeedSettings(feed.settingsJson);
   const rule = parseBlocklistRule(input, targetCountries);
   if (!rule) return { ok: false, message: "Choose at least one country" };
@@ -809,6 +847,8 @@ async function logActivity(shop: string, data: { type: "import" | "export"; name
 
 /** Imported values per item, merged into earlier imports (a later file wins). */
 export async function importFile(shop: string, name: string, text: string) {
+  const plan = planOf(shop, parseFeedSettings((await getOrCreateFeed(shop)).settingsJson).billing);
+  if (!plan.limits.importExport) return { ok: false as const, message: upgradeMessage("CSV import", cheapestPlanWith((l) => l.importExport)) };
   const result = readImport(text);
   if (result.error || result.rows === 0) {
     const message = result.error ?? "No rows with an id and a value to change.";

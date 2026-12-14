@@ -233,16 +233,29 @@ function AccountField({ label, connected }: { label: string; connected: boolean 
   );
 }
 
-/** Settings > Account > Billing & plan. Plans are not set yet; nothing is charged. */
-export function BillingSettings() {
+/** Settings > Account > Billing & plan: the current plan and a way to change it (Plans page). */
+export function BillingSettings({ planName, owner }: { planName: string; owner: boolean }) {
   return (
     <div className="fs-settings-form">
-      <SettingsCard id="plan" icon="credit-card" tone="success" heading="Your plan" description="FeedSync is free during early access.">
+      <SettingsCard
+        id="plan"
+        icon="credit-card"
+        tone="success"
+        heading="Your plan"
+        description={owner ? "One of your own stores: every feature, never charged." : "Billed by Shopify. Change or cancel any time."}
+        action={
+          !owner && (
+            <s-button variant="primary" href="/app/plans">
+              See plans
+            </s-button>
+          )
+        }
+      >
         <div className="fs-profile fs-profile--row">
-          <span className="fs-plan-badge">Free</span>
+          <span className="fs-plan-badge">{planName}</span>
           <span className="fs-profile__text">
-            <span className="fs-profile__name">Early access</span>
-            <span className="fs-profile__meta">All features included. You choose a plan before anything is charged.</span>
+            <span className="fs-profile__name">{owner ? "Owner store" : `${planName} plan`}</span>
+            <span className="fs-profile__meta">{owner ? "All features included." : "Compare plans and upgrade on the Plans page."}</span>
           </span>
         </div>
       </SettingsCard>

@@ -75,6 +75,9 @@ import {
   SyncSettings,
 } from "../features/settings";
 import { arrowNav } from "../components/a11y";
+import { planOf } from "../lib/billing.server";
+import { Gated } from "../components/PlanNote";
+import { PLANS, cheapestPlanWith, type PlanLimits } from "../lib/plans";
 
 type Tab = "feed" | "account" | "customization" | "integration" | "power";
 type Page = "configuration" | "actions" | "shipping" | "markets" | "sync";
@@ -192,7 +195,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           .catch(() => null)
       : null;
 
+  const plan = planOf(session.shop, status.settings.billing);
   return {
+    plan: { id: plan.id, name: plan.name, limits: plan.limits },
     settings: status.settings,
     syncing: status.syncing,
     syncProgress: status.syncProgress,
@@ -313,7 +318,8 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     } else if (intent === "imports_clear") {
       await clearImports(session.shop);
     } else if (intent === "save") {
-      await saveFeedSettings(session.shop, JSON.parse(String(form.get("settings") ?? "{}")));
+      const saved = await saveFeedSettings(session.shop, JSON.parse(String(form.get("settings") ?? "{}")));
+      if (saved.notes.length) return { ok: true, message: `Saved. ${saved.notes.join(" ")}` };
     } else if (intent === "stop_sync") {
       await stopSync(session.shop); // no toast here: the polling toast says "Sync stopped"
     } else if (intent === "sync") {
@@ -343,6 +349,9 @@ function editable(s: FeedSettings): FeedSettings {
 
 export default function SettingsPage() {
   const d = useLoaderData<typeof loader>();
+  // Plan limits for the "Included in … plan" notes (the server enforces them too).
+  const L = d.plan.limits as PlanLimits;
+  const need = (test: (l: PlanLimits) => boolean) => PLANS[cheapestPlanWith(test)].name;
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -466,6 +475,10 @@ export default function SettingsPage() {
     setExporting(true);
     try {
       const res = await fetch("/app/export");
+      if (res.status === 402) {
+        shopify.toast.show(await res.text(), { isError: true });
+        return;
+      }
       if (!res.ok) throw new Error(String(res.status));
       const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "feedsync-products.csv";
       const url = URL.createObjectURL(await res.blob());
@@ -739,6 +752,7 @@ export default function SettingsPage() {
               onSelect={(id) => go(id === "blocklist" ? { tab: "power" } : { tab: "power", page: id })}
             />
             {powerPage === "blocklist" && (
+              <Gated ok={L.blocklist} plan={need((l) => l.blocklist)} what="The blocklist">
               <BlocklistSettings
                 rules={d.settings.blocklist}
                 targets={d.settings.targetCountries}
@@ -749,9 +763,11 @@ export default function SettingsPage() {
                 onSave={(rule) => send({ intent: "blocklist_save", data: JSON.stringify(rule) })}
                 onDelete={(id) => send({ intent: "blocklist_delete", id })}
               />
+              </Gated>
             )}
             {powerPage === "import" &&
               (d.imports ? (
+                <Gated ok={L.importExport} plan={need((l) => l.importExport)} what="CSV import and export">
                 <ImportExport
                   importedItems={d.imports.importedItems}
                   activity={d.imports.activity.map((a) => ({ ...a, createdAt: new Date(a.createdAt).toISOString() }))}
@@ -762,6 +778,7 @@ export default function SettingsPage() {
                   onExport={exportCsv}
                   onClear={() => send({ intent: "imports_clear" })}
                 />
+                </Gated>
               ) : (
                 <SettingsPanelSkeleton />
               ))}
@@ -782,9 +799,21 @@ export default function SettingsPage() {
               edited={edited}
               onSelect={(id) => go(id === "headless" ? { tab: "integration" } : { tab: "integration", page: id })}
             />
-            {integrationPage === "headless" && <HeadlessSettings value={draft} onChange={change} />}
-            {integrationPage === "reviews" && <ReviewsSettings value={draft} onChange={change} />}
-            {integrationPage === "flow" && <FlowSettings value={draft} onChange={change} />}
+            {integrationPage === "headless" && (
+              <Gated ok={L.integrations} plan={need((l) => l.integrations)} what="Headless store links">
+                <HeadlessSettings value={draft} onChange={change} />
+              </Gated>
+            )}
+            {integrationPage === "reviews" && (
+              <Gated ok={L.integrations} plan={need((l) => l.integrations)} what="ID formats and product reviews">
+                <ReviewsSettings value={draft} onChange={change} />
+              </Gated>
+            )}
+            {integrationPage === "flow" && (
+              <Gated ok={L.flow} plan={need((l) => l.flow)} what="Shopify Flow">
+                <FlowSettings value={draft} onChange={change} />
+              </Gated>
+            )}
           </div>
         ) : tab === "customization" ? (
           <div className="fs-settings">
@@ -814,6 +843,7 @@ export default function SettingsPage() {
               />
             )}
             {customPage === "metafields" && (
+              <Gated ok={L.metafields} plan={need((l) => l.metafields)} what="Metafields">
               <MetafieldMappings
                 mappings={d.settings.mappings}
                 sources={sources}
@@ -825,6 +855,7 @@ export default function SettingsPage() {
                 onSave={(m) => send({ intent: "mapping_save", data: JSON.stringify(m) })}
                 onDelete={(id) => send({ intent: "mapping_delete", id })}
               />
+              </Gated>
             )}
           </div>
         ) : tab === "account" ? (
@@ -862,7 +893,7 @@ export default function SettingsPage() {
                   }
                 />
               ))}
-            {accountPage === "billing" && <BillingSettings />}
+            {accountPage === "billing" && <BillingSettings planName={d.plan.name} owner={d.plan.id === "owner"} />}
           </div>
         ) : (
           <div className="fs-settings">
@@ -900,7 +931,11 @@ export default function SettingsPage() {
                 onCopyFeedUrl={copyFeedUrl}
               />
             )}
-            {page === "sync" && <SyncSettings value={draft} onChange={change} />}
+            {page === "sync" && (
+              <Gated ok={L.refresh !== "daily"} plan={need((l) => l.refresh !== "daily")} what="Hourly and instant updates">
+                <SyncSettings value={draft} onChange={change} />
+              </Gated>
+            )}
           </div>
         )}
       </div>

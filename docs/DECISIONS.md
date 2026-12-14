@@ -159,3 +159,10 @@ Newest first. Each entry: date, decision, why.
   fix made in FeedSync would never clear the problem it fixes.
 - **2026-12-14 — Health history and alerts without a new table.** One FeedActivity row per day is
   enough for a 90-day chart; alerts are computed on page load from history, fetch log and settings.
+- **2026-12-14 — Plans ~20–25% under Nabu, rules on every plan, 14-day trials.** A new app needs trust;
+  price, a useful Free plan and no-risk trials do that. Prices and limits live in `lib/plans.ts` only.
+- **2026-12-14 — Billing API (code-defined plans), not Managed Pricing.** Works and is testable now with
+  test charges; plans stay in code next to the limits they unlock.
+- **2026-12-14 — Owner stores via FREE_SHOPS env, not code.** Store domains stay out of the repo and can
+  change without a deploy of code.
+- **2026-12-14 — Limits are enforced on the server (sync, saves, feed URLs), the UI only explains them.**

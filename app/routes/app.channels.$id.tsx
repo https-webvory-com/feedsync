@@ -74,11 +74,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   const form = await request.formData();
   if (form.get("intent") === "toggle") {
     const enabled = form.get("enabled") === "true";
-    await setChannelEnabled(session.shop, id, enabled);
-    return {
-      ok: true,
-      message: enabled ? "Feed turned on" : "Feed turned off",
-    };
+    return setChannelEnabled(session.shop, id, enabled);
   }
   let input: unknown = null;
   try {
@@ -124,7 +120,7 @@ export default function ChannelPage() {
   }, [saveFetcher.state, saveFetcher.data, shopify]);
   useEffect(() => {
     if (toggleFetcher.state === "idle" && toggleFetcher.data?.message)
-      shopify.toast.show(toggleFetcher.data.message);
+      shopify.toast.show(toggleFetcher.data.message, { isError: !toggleFetcher.data.ok });
   }, [toggleFetcher.state, toggleFetcher.data, shopify]);
 
   const pendingToggle = toggleFetcher.formData?.get("enabled");

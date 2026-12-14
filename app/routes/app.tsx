@@ -5,10 +5,13 @@ import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
 import { authenticate } from "../shopify.server";
 import { POLARIS_URL } from "../polaris";
+import { refreshPlan } from "../lib/billing.server";
 import { skeletonFor, useDelayedFlag } from "../components/skeletons";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  await authenticate.admin(request);
+  const { session, billing, admin } = await authenticate.admin(request);
+  // Keep the plan cache fresh (asks Shopify at most every 10 minutes).
+  await refreshPlan(session.shop, billing, admin);
 
   // eslint-disable-next-line no-undef
   return { apiKey: process.env.SHOPIFY_API_KEY || "" };
@@ -27,11 +30,16 @@ export default function App() {
   return (
     <AppProvider apiKey={apiKey} polarisUrl={POLARIS_URL}>
       <s-app-nav>
-        <s-link href="/app">Home</s-link>
+        {/* rel="home": not listed in the menu; the app name opens Home (owner, 2026-12-14). */}
+        {/* App Bridge s-app-nav: rel="home" (SAppNavLinkAttributes); Polaris' s-link type lacks it. */}
+        <s-link href="/app" {...{ rel: "home" }}>
+          Home
+        </s-link>
         <s-link href="/app/products">Products</s-link>
         <s-link href="/app/analytics">Analytics</s-link>
         <s-link href="/app/channels">Channels</s-link>
         <s-link href="/app/settings">Settings</s-link>
+        <s-link href="/app/plans">Plans</s-link>
         <s-link href="/app/help">Help</s-link>
       </s-app-nav>
       {skeleton ?? <Outlet />}

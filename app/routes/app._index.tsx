@@ -11,6 +11,7 @@ import { authenticate } from "../shopify.server";
 import { getFeedFetches, publicOrigin } from "../lib/channels.server";
 import { getHealthHistory } from "../lib/history.server";
 import { computeAlerts } from "../lib/alerts.server";
+import { planOf } from "../lib/billing.server";
 import { getFeedSummary, startSync, stopSync, updateOnboarding } from "../lib/feed.server";
 import { parseFeedSettings } from "../lib/feed";
 import { saveFeedback, shouldAskFeedback } from "../lib/feedback.server";
@@ -21,6 +22,7 @@ import { countItems } from "../features/products";
 import {
   AlertsCard,
   FeedbackCard,
+  PlanStrip,
   HomeHero,
   OnboardingGuide,
   TopFixesCard,
@@ -64,6 +66,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     topIssues: summary.issues.slice(0, 5),
     feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     askFeedback,
+    plan: (() => {
+      const p = planOf(session.shop, settings.billing);
+      return {
+        id: p.id,
+        name: p.name,
+        productLimit: p.limits.products,
+        marketplaces: Object.entries(settings.channels).filter(([id, c]) => id !== "google" && c.enabled).length,
+        marketplaceLimit: p.limits.marketplaces,
+      };
+    })(),
     alerts: computeAlerts({ history, fetches, settings, dismissed: settings.onboarding.dismissedAlerts }),
     guide: {
       hidden: settings.onboarding.hidden,
@@ -198,6 +210,14 @@ export default function HomePage() {
               onHide={() => guideFetcher.submit({ intent: "guide_hidden", hidden: "true" }, { method: "post" })}
             />
           )}
+          <PlanStrip
+            planId={d.plan.id}
+            planName={d.plan.name}
+            products={d.productCount}
+            productLimit={d.plan.productLimit}
+            marketplaces={d.plan.marketplaces}
+            marketplaceLimit={d.plan.marketplaceLimit}
+          />
           <AlertsCard alerts={d.alerts} onDismiss={(key) => guideFetcher.submit({ intent: "alert_dismiss", key }, { method: "post" })} />
           <HomeContent d={d} />
           {showFeedback && <FeedbackCard onSubmit={sendFeedback} />}

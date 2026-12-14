@@ -55,6 +55,35 @@ export interface FeedSettings {
   customFeeds: CustomFeed[];
   /** Home setup guide: steps the merchant marked done, and whether the guide is hidden. Own actions only. */
   onboarding: Onboarding;
+  /** Plan cache from Shopify billing (lib/billing.server.ts). Never set by the save bar. */
+  billing: BillingCache;
+}
+
+export interface BillingCache {
+  plan: "free" | "grow" | "advanced" | "plus";
+  period?: "monthly" | "yearly";
+  subscriptionId?: string;
+  test?: boolean;
+  trialDays?: number;
+  renewsAt?: string;
+  /** Development store: test charges. */
+  devStore?: boolean;
+  checkedAt?: string;
+}
+
+function parseBilling(v: unknown): BillingCache {
+  const b = (v && typeof v === "object" ? v : {}) as Partial<BillingCache>;
+  const str = (x: unknown) => (typeof x === "string" && x.length <= 200 ? x : undefined);
+  return {
+    plan: b.plan === "grow" || b.plan === "advanced" || b.plan === "plus" ? b.plan : "free",
+    period: b.period === "yearly" ? "yearly" : b.period === "monthly" ? "monthly" : undefined,
+    subscriptionId: str(b.subscriptionId),
+    test: typeof b.test === "boolean" ? b.test : undefined,
+    trialDays: typeof b.trialDays === "number" ? b.trialDays : undefined,
+    renewsAt: str(b.renewsAt),
+    devStore: typeof b.devStore === "boolean" ? b.devStore : undefined,
+    checkedAt: str(b.checkedAt),
+  };
 }
 
 export const ONBOARDING_STEPS = ["sync", "fix", "google", "settings", "channels"] as const;
@@ -143,6 +172,7 @@ export const DEFAULT_FEED_SETTINGS: FeedSettings = {
   channels: DEFAULT_CHANNELS,
   customFeeds: [],
   onboarding: { done: [], hidden: false, dismissedAlerts: [] },
+  billing: { plan: "free" },
 };
 
 export const MAX_IMAGE_POSITION = 10;
@@ -188,6 +218,7 @@ export function parseFeedSettings(input: unknown): FeedSettings {
     channels: parseChannels(s.channels, targets),
     customFeeds: parseCustomFeeds(s.customFeeds, targets),
     onboarding: parseOnboarding(s.onboarding),
+    billing: parseBilling(s.billing),
   };
 }
 

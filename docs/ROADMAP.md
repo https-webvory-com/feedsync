@@ -48,7 +48,7 @@ Picked from the "extra ideas" in FEATURE_RESEARCH.md.
 - ⬜ Postgres instead of SQLite; move large JSON snapshots to proper tables
 - ⬜ Background jobs for feed generation; Bulk Operations API for large catalogs
 - ⬜ Error tracking and logs; uptime check on the public feed URL
-- ⬜ Billing with Shopify App Pricing (plans, free trial)
+- ✅ Billing: Free / Grow / Advanced / Plus via Shopify Billing API, 14-day trials, owner stores free (2026-12-14)
 - ⬜ Privacy policy, support page, help docs, App Store listing (screenshots, video)
 - ⬜ App Store review submission
 

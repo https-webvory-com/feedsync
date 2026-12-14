@@ -188,28 +188,31 @@ export function OnboardingGuide(p: OnboardingGuideProps) {
             </span>
           </span>
 
-          <div className="fs-ob__chips" role="group" aria-label="Setup steps">
+          <ol className="fs-ob-stepper" aria-label="Setup steps">
             {ORDER.map((id, i) => {
               const isDone = p.done[id];
+              const state = isDone ? "is-done" : next === id ? "is-next" : "is-todo";
               return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-expanded={open === id}
-                  aria-controls="ob-detail"
-                  className={`fs-ob-chip${isDone ? " is-done" : ""}${next === id ? " is-next" : ""}`}
-                  title={isDone ? steps[id].doneText : steps[id].title}
-                  onClick={() => setOpen(open === id ? null : id)}
-                >
-                  <span className="fs-ob-chip__marker" aria-hidden="true">
-                    {isDone ? <s-icon type="check" size="small" /> : i + 1}
-                  </span>
-                  {steps[id].short}
-                  <span className="fs-visually-hidden">{isDone ? ", done" : next === id ? ", next step" : ""}</span>
-                </button>
+                <li key={id} className={`fs-ob-stepper__item ${state}`}>
+                  {i > 0 && <span className={`fs-ob-stepper__line${p.done[ORDER[i - 1]] ? " is-done" : ""}`} aria-hidden="true" />}
+                  <button
+                    type="button"
+                    aria-expanded={open === id}
+                    aria-controls="ob-detail"
+                    className="fs-ob-stepper__step"
+                    title={isDone ? steps[id].doneText : steps[id].title}
+                    onClick={() => setOpen(open === id ? null : id)}
+                  >
+                    <span className="fs-ob-stepper__dot" aria-hidden="true">
+                      {isDone ? <s-icon type="check" size="small" /> : i + 1}
+                    </span>
+                    <span className="fs-ob-stepper__label">{steps[id].short}</span>
+                    <span className="fs-visually-hidden">{isDone ? ", done" : next === id ? ", next step" : ""}</span>
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ol>
 
           <span className="fs-ob__end">
             {next && !open && nextAction[next]}

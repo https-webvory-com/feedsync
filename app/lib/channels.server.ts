@@ -28,6 +28,13 @@ import {
   type RawIds,
 } from "./feed";
 import { getFeedXmlGz, getOrCreateFeed, loadItems, startSync, type FeedMeta } from "./feed.server";
+import { planOf } from "./billing.server";
+import { cheapestPlanWith, upgradeMessage, type PlanLimits } from "./plans";
+
+/** Marketplaces (besides Google) a plan serves: the first N turned on, in the fixed channel order. */
+export function allowedChannels(settings: FeedSettings, limits: PlanLimits): ChannelId[] {
+  return CHANNEL_IDS.filter((id) => id !== "google" && settings.channels[id].enabled).slice(0, limits.marketplaces);
+}
 import { gunzipChunks, gunzipStream, gzipStream } from "./gzip.server";
 
 /**
@@ -184,10 +191,14 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
   if (customParam) {
     const custom = settings.customFeeds.find((f) => f.id === customParam);
     if (!custom) return new Response("Not found", { status: 404 });
+    const limits = planOf(row.shop, settings.billing).limits;
+    if (settings.customFeeds.indexOf(custom) >= limits.customFeeds) {
+      return new Response("This custom feed is not included in the store's FeedSync plan", { status: 402 });
+    }
     target = { kind: "custom", id: custom.id };
     cfg = custom;
     format = custom.format;
-    columns = custom.columns;
+    columns = planOf(row.shop, settings.billing).limits.customColumns ? custom.columns : [];
   } else {
     const id = (channelParam ?? "google") as ChannelId;
     if (!CHANNEL_IDS.includes(id)) return new Response("Not found", { status: 404 });
@@ -195,6 +206,9 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
     cfg = settings.channels[id];
     // Google is always on: its plain URL is the one most merchants already use.
     if (id !== "google" && !cfg.enabled) return new Response("This feed is turned off in FeedSync", { status: 410 });
+    if (id !== "google" && !allowedChannels(settings, planOf(row.shop, settings.billing).limits).includes(id)) {
+      return new Response("This channel is not included in the store's FeedSync plan", { status: 402 });
+    }
   }
   if (format !== ext) return new Response("Not found", { status: 404 });
 
@@ -289,11 +303,25 @@ export async function saveChannel(shop: string, id: string, input: unknown) {
   return { ok: true as const, message: "Channel saved" };
 }
 
-export async function setChannelEnabled(shop: string, id: string, enabled: boolean) {
-  if (!CHANNEL_IDS.includes(id as ChannelId) || id === "google") return;
+export async function setChannelEnabled(shop: string, id: string, enabled: boolean): Promise<{ ok: boolean; message: string }> {
+  if (!CHANNEL_IDS.includes(id as ChannelId) || id === "google") return { ok: false, message: "Unknown channel" };
+  let result = { ok: true, message: enabled ? "Feed turned on" : "Feed turned off" };
   await updateSettings(shop, (s) => {
+    const limits = planOf(shop, s.billing).limits;
+    const on = CHANNEL_IDS.filter((c) => c !== "google" && s.channels[c].enabled && c !== id).length;
+    if (enabled && on >= limits.marketplaces) {
+      result = {
+        ok: false,
+        message: upgradeMessage(
+          limits.marketplaces === 0 ? "Marketplaces besides Google" : `More than ${limits.marketplaces} marketplaces`,
+          cheapestPlanWith((l) => l.marketplaces > on),
+        ),
+      };
+      return;
+    }
     s.channels[id as ChannelId].enabled = enabled;
   });
+  return result;
 }
 
 export async function saveCustomFeed(shop: string, input: unknown) {
@@ -301,8 +329,19 @@ export async function saveCustomFeed(shop: string, input: unknown) {
   let result: { ok: boolean; message: string } = { ok: true, message: "Custom feed saved" };
   await updateSettings(shop, (s) => {
     const isNew = !raw.id;
-    if (isNew && s.customFeeds.length >= MAX_CUSTOM_FEEDS) {
-      result = { ok: false, message: `You can have up to ${MAX_CUSTOM_FEEDS} custom feeds` };
+    const limits = planOf(shop, s.billing).limits;
+    if (isNew && s.customFeeds.length >= Math.min(MAX_CUSTOM_FEEDS, limits.customFeeds)) {
+      result = {
+        ok: false,
+        message:
+          s.customFeeds.length >= MAX_CUSTOM_FEEDS
+            ? `You can have up to ${MAX_CUSTOM_FEEDS} custom feeds`
+            : upgradeMessage(limits.customFeeds === 0 ? "Custom feeds" : `More than ${limits.customFeeds} custom feeds`, cheapestPlanWith((l) => l.customFeeds > s.customFeeds.length)),
+      };
+      return;
+    }
+    if (!limits.customColumns && Array.isArray(raw.columns) && raw.columns.length) {
+      result = { ok: false, message: upgradeMessage("Custom feed columns", cheapestPlanWith((l) => l.customColumns)) };
       return;
     }
     const id = isNew ? randomBytes(8).toString("hex") : String(raw.id);

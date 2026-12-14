@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getFeedSettings, setProductsExcluded } from "../lib/feed.server";
+import { getPlan } from "../lib/billing.server";
 
 /**
  * Shopify Flow actions "Include in Google feed" / "Exclude from Google feed"
@@ -13,7 +14,8 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   if (!exclude && params.action !== "include") return new Response("Unknown action", { status: 404 });
 
   const settings = await getFeedSettings(session.shop);
-  if (!settings.integrations.flowEnabled) return new Response(null, { status: 200 });
+  // Flow actions are part of the Advanced plan and up; on other plans they change nothing.
+  if (!settings.integrations.flowEnabled || !(await getPlan(session.shop)).limits.flow) return new Response(null, { status: 200 });
 
   const productId = String((payload as { properties?: { product_id?: unknown } }).properties?.product_id ?? "");
   const id = productId.split("/").pop() ?? "";

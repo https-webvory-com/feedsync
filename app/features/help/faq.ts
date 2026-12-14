@@ -135,7 +135,7 @@ export const FAQ: FaqCategory[] = [
       {
         q: "How often does the feed update?",
         a: [
-          "By default, a couple of minutes after you change products in Shopify (at most every 15 minutes, so a big bulk edit causes one sync). You can switch to hourly or daily in Settings > Sync settings.",
+          "It depends on your plan: daily on Free and Grow, hourly on Advanced, and a couple of minutes after you change products on Plus (at most every 15 minutes, so a big bulk edit causes one sync). Choose within your plan in Settings > Sync settings.",
           "Google reads the feed on its own schedule, usually once a day. Every channel feed updates together with the Google feed.",
         ],
         link: { label: "Open Sync settings", to: `${SETTINGS}?page=sync` },
@@ -150,7 +150,7 @@ export const FAQ: FaqCategory[] = [
       {
         q: "Is there a limit on how many products I can have?",
         a: [
-          "No. Large catalogs are read with Shopify's bulk export, so stores with hundreds of thousands of variants sync in a few minutes.",
+          "The Free plan sends the first 100 products; every paid plan has no limit. Large catalogs are read with Shopify's bulk export, so stores with hundreds of thousands of variants sync in a few minutes.",
           "If the bulk export isn't allowed for your store yet, the first 2,000 products are synced and Home shows a notice.",
         ],
       },
@@ -442,8 +442,11 @@ export const FAQ: FaqCategory[] = [
     faqs: [
       {
         q: "What does FeedSync cost?",
-        a: ["FeedSync is free during early access."],
-        link: { label: "Open Account", to: `${SETTINGS}?tab=account` },
+        a: [
+          "Free for up to 100 products and 1 country. Grow is $29.99/month (unlimited products, countries and rules, 2 marketplaces), Advanced $79.99/month (4 marketplaces, custom feeds with your own columns, hourly updates) and Plus $199.99/month (everything unlimited, instant updates). Yearly billing gives 2 months free.",
+          "Every paid plan starts with a 14-day free trial, is billed by Shopify, and can be changed or cancelled any time on the Plans page.",
+        ],
+        link: { label: "Open Plans", to: "/app/plans" },
       },
       {
         q: "What store data does FeedSync access?",
