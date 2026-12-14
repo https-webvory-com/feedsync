@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
-import { getProductDetail, setProductsExcluded } from "../lib/feed.server";
+import { getProductDetail, saveProductEdits, setProductsExcluded } from "../lib/feed.server";
+import { EDITABLE_FIELDS, type EditableField } from "../lib/feed/editable";
+import { EDIT_MODAL_ID, EditForGoogle } from "../features/products/EditForGoogle";
 import { formatPrice, thumbnailUrl, timeAgo } from "../lib/format";
 import { HealthRing, IconTile, StatusBar, type Segment } from "../components/ui";
 import { STATUS_META, itemStatus, type ItemStatus } from "../features/products";
@@ -23,9 +25,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const form = await request.formData();
+  if (form.get("intent") === "edit") {
+    try {
+      return await saveProductEdits(session.shop, JSON.parse(String(form.get("data") ?? "null")));
+    } catch {
+      return { ok: false, message: "Couldn't read the changes" };
+    }
+  }
   const exclude = form.get("intent") === "exclude";
   await setProductsExcluded(session.shop, [params.productId ?? ""], exclude);
-  return { message: exclude ? "Product excluded from the feed" : "Product included in the feed" };
+  return { ok: true, message: exclude ? "Product excluded from the feed" : "Product included in the feed" };
 };
 
 /** What Google gets, in reading order. `key` marks attributes Google ranks on (shown even when empty). */
@@ -90,12 +99,12 @@ export default function ProductDetailPage() {
   const shopify = useAppBridge();
   const fetcher = useFetcher<typeof action>();
   const [selected, setSelected] = useState(0);
-  const busy = fetcher.state !== "idle";
-  const pendingExclude = fetcher.formData?.get("intent");
-  const excluded = pendingExclude ? pendingExclude === "exclude" : d.excluded;
+  const sentIntent = fetcher.state !== "idle" ? String(fetcher.formData?.get("intent") ?? "") : "";
+  const busy = sentIntent === "exclude" || sentIntent === "include";
+  const excluded = busy ? sentIntent === "exclude" : d.excluded;
 
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.message) shopify.toast.show(fetcher.data.message);
+    if (fetcher.state === "idle" && fetcher.data?.message) shopify.toast.show(fetcher.data.message, { isError: !fetcher.data.ok });
   }, [fetcher.state, fetcher.data, shopify]);
 
   const variants = d.variants.map((v, i) => ({
@@ -281,7 +290,30 @@ export default function ProductDetailPage() {
                 </span>
               </div>
 
-              <AttributeTable item={current.item} issues={current.issues.map((i) => i.code)} />
+              <div className="fs-pd-edit-row">
+                <s-text type="strong">What Google gets</s-text>
+                {current.edited.length > 0 && (
+                  <span className="fs-edit-tag">
+                    {current.edited.length} edited by you
+                  </span>
+                )}
+                <s-button icon="edit" commandFor={EDIT_MODAL_ID} command="--show">
+                  Edit for Google
+                </s-button>
+              </div>
+              <AttributeTable item={current.item} issues={current.issues.map((i) => i.code)} edited={current.edited} />
+              <EditForGoogle
+                variant={{
+                  itemId: current.item.id,
+                  name: current.name,
+                  values: Object.fromEntries(EDITABLE_FIELDS.map((f) => [f, String(current.item[f] ?? "")])) as Record<EditableField, string>,
+                  base: current.base,
+                  edited: current.edited,
+                }}
+                allItemIds={variants.map((v) => v.item.id)}
+                saving={fetcher.state !== "idle" && fetcher.formData?.get("intent") === "edit"}
+                onSave={(change) => fetcher.submit({ intent: "edit", data: JSON.stringify(change) }, { method: "post" })}
+              />
               <s-text color="subdued">
                 Read live from Shopify with your filters, rules{d.imported ? ", imported values" : ""} and ID format: what the next
                 sync sends. Last sync {d.lastSynced.toLowerCase()}.
@@ -295,9 +327,48 @@ export default function ProductDetailPage() {
 }
 
 /** Big main photo (whole image, never cropped) with a strip of the product's other photos. */
+/**
+ * Big main photo (whole image, never cropped) and a slim slider of the product's other photos: no
+ * visible scrollbar, round ‹ › buttons only when there is more to see, mouse wheel scrolls sideways,
+ * and the chosen photo scrolls into view. Previous / next arrows also on the big photo.
+ */
 function ProductPhotos({ images, title }: { images: string[]; title: string }) {
   const [shown, setShown] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
   const main = images[Math.min(shown, images.length - 1)];
+
+  const measure = useCallback(() => {
+    const el = strip.current;
+    if (!el) return;
+    setEdges({ start: el.scrollLeft <= 2, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 2 });
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const el = strip.current;
+    if (!el) return;
+    // Mouse wheel moves the strip sideways (only when it can scroll).
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollBy({ left: e.deltaY });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("resize", measure);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("resize", measure);
+    };
+  }, [measure, images.length]);
+
+  useEffect(() => {
+    strip.current?.children[shown]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [shown]);
+
+  const slide = (dir: 1 | -1) => strip.current?.scrollBy({ left: dir * 150, behavior: "smooth" });
+  const go = (dir: 1 | -1) => setShown((i) => (i + dir + images.length) % images.length);
+
   if (!main) {
     return (
       <span className="fs-pd-photo fs-pd-photo--empty">
@@ -308,23 +379,50 @@ function ProductPhotos({ images, title }: { images: string[]; title: string }) {
   }
   return (
     <div className="fs-pd-photos">
-      <a className="fs-pd-photo" href={main} target="_blank" rel="noreferrer" title="Open full size">
-        <img src={thumbnailUrl(main, 800)} alt={title} />
-      </a>
-      {images.length > 1 && (
-        <div className="fs-pd-strip" role="group" aria-label="Product photos">
-          {images.map((src, i) => (
-            <button
-              key={src}
-              type="button"
-              className="fs-pd-strip__item"
-              aria-pressed={i === shown}
-              aria-label={`Photo ${i + 1}`}
-              onClick={() => setShown(i)}
-            >
-              <img src={thumbnailUrl(src, 120)} alt="" />
+      <div className="fs-pd-photo-wrap">
+        <a className="fs-pd-photo" href={main} target="_blank" rel="noreferrer" title="Open full size">
+          <img src={thumbnailUrl(main, 800)} alt={title} />
+        </a>
+        {images.length > 1 && (
+          <>
+            <button type="button" className="fs-pd-nav fs-pd-nav--prev" aria-label="Previous photo" onClick={() => go(-1)}>
+              <s-icon type="chevron-left" size="small" />
             </button>
-          ))}
+            <button type="button" className="fs-pd-nav fs-pd-nav--next" aria-label="Next photo" onClick={() => go(1)}>
+              <s-icon type="chevron-right" size="small" />
+            </button>
+            <span className="fs-pd-photo__count">
+              {shown + 1} / {images.length}
+            </span>
+          </>
+        )}
+      </div>
+      {images.length > 1 && (
+        <div className="fs-pd-slider">
+          {!edges.start && (
+            <button type="button" className="fs-pd-slide fs-pd-slide--prev" aria-label="Scroll photos left" onClick={() => slide(-1)}>
+              <s-icon type="chevron-left" size="small" />
+            </button>
+          )}
+          <div ref={strip} className="fs-pd-strip" role="group" aria-label="Product photos" onScroll={measure}>
+            {images.map((src, i) => (
+              <button
+                key={src}
+                type="button"
+                className="fs-pd-strip__item"
+                aria-pressed={i === shown}
+                aria-label={`Photo ${i + 1} of ${images.length}`}
+                onClick={() => setShown(i)}
+              >
+                <img src={thumbnailUrl(src, 120)} alt="" />
+              </button>
+            ))}
+          </div>
+          {!edges.end && (
+            <button type="button" className="fs-pd-slide fs-pd-slide--next" aria-label="Scroll photos right" onClick={() => slide(1)}>
+              <s-icon type="chevron-right" size="small" />
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -339,7 +437,7 @@ function safeHost(link: string) {
   }
 }
 
-function AttributeTable({ item, issues }: { item: GoogleItem; issues: string[] }) {
+function AttributeTable({ item, issues, edited }: { item: GoogleItem; issues: string[]; edited: string[] }) {
   const [showAll, setShowAll] = useState(false);
   const rows = ATTRIBUTES.map((a) => {
     const raw = item[a.field];
@@ -357,7 +455,10 @@ function AttributeTable({ item, issues }: { item: GoogleItem; issues: string[] }
     <div className="fs-pd-attrs">
       {visible.map((r) => (
         <div key={r.field} className={`fs-pd-attr${r.problem ? " has-problem" : ""}`}>
-          <span className="fs-pd-attr__label">{r.label}</span>
+          <span className="fs-pd-attr__label">
+            {r.label}
+            {edited.includes(r.field) && <span className="fs-edit-tag">Edited</span>}
+          </span>
           <span className={`fs-pd-attr__value${r.mono ? " is-mono" : ""}${r.field === "description" ? " is-clamp" : ""}`}>
             {r.field === "availability" ? AVAILABILITY[r.value] ?? r.value : r.field.includes("price") && r.value ? formatPrice(r.value) : r.value || "Missing"}
           </span>

@@ -4,6 +4,8 @@ import db from "../db.server";
 import {
   CHANNEL_IDS,
   CSV_HEADER,
+  csvCell,
+  type CustomColumn,
   MAX_CUSTOM_FEEDS,
   XML_FOOTER,
   channelIds,
@@ -12,6 +14,7 @@ import {
   itemCsvLine,
   itemXml,
   itemsFromXml,
+  itemsFromXmlChunks,
   parseChannelSettings,
   parseCustomFeed,
   parseFeedSettings,
@@ -89,19 +92,45 @@ async function rawIdMap(feed: FeedMeta, settings: FeedSettings): Promise<Map<str
 const isPlain = (cfg: ChannelSettings) =>
   cfg.itemId === "same" && cfg.groupId === "same" && !cfg.utm.source && !cfg.utm.medium && !cfg.utm.campaign;
 
+const xmlEsc = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+const cellText = (v: GoogleItem[string]) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
+
+/** One item in a custom feed's own columns: a CSV row, or <product> with a tag per column. */
+function columnsLine(item: GoogleItem, columns: CustomColumn[], format: FeedFormat) {
+  if (format === "csv") return `${columns.map((c) => csvCell(item[c.field])).join(",")}\r\n`;
+  const tags = columns
+    .map((c) => cellText(item[c.field]))
+    .map((v, i) => (v ? `<${columns[i].name}>${xmlEsc(v)}</${columns[i].name}>` : ""))
+    .filter(Boolean);
+  return `<product>\n${tags.join("\n")}\n</product>\n`;
+}
+
 async function* rewrite(
   gz: Uint8Array,
   cfg: ChannelSettings,
   country: string,
   format: FeedFormat,
   raw: Map<string, RawIds> | undefined,
+  columns: CustomColumn[] = [],
 ): AsyncGenerator<string> {
   const used = new Set<string>();
+  const own = columns.length > 0;
   const out = (item: GoogleItem) => {
     const ids = channelIds(item, raw?.get(item.id), cfg, country, used);
     const next = { ...item, ...ids, link: withChannelUtm(item.link, cfg.utm) };
+    if (own) return columnsLine(next, columns, format);
     return format === "csv" ? itemCsvLine(next) : itemXml(next);
   };
+
+  if (own) {
+    yield format === "csv"
+      ? `\uFEFF${columns.map((c) => csvCell(c.name)).join(",")}\r\n`
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<products>\n`;
+    for await (const item of itemsFromXmlChunks(gunzipChunks(gz))) yield out(item);
+    if (format === "xml") yield "</products>";
+    return;
+  }
 
   if (format === "csv") yield CSV_HEADER;
   let header: string | null = null;
@@ -151,12 +180,14 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
   let target: FeedTarget;
   let cfg: ChannelSettings;
   let format: FeedFormat = "xml";
+  let columns: CustomColumn[] = [];
   if (customParam) {
     const custom = settings.customFeeds.find((f) => f.id === customParam);
     if (!custom) return new Response("Not found", { status: 404 });
     target = { kind: "custom", id: custom.id };
     cfg = custom;
     format = custom.format;
+    columns = custom.columns;
   } else {
     const id = (channelParam ?? "google") as ChannelId;
     if (!CHANNEL_IDS.includes(id)) return new Response("Not found", { status: 404 });
@@ -191,7 +222,7 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
   }
   const gzipOk = /\bgzip\b/.test(request.headers.get("Accept-Encoding") ?? "");
 
-  if (format === "xml" && isPlain(cfg)) {
+  if (format === "xml" && isPlain(cfg) && !columns.length) {
     // Same as the Google feed: send the stored bytes.
     if (gzipOk) {
       headers.set("Content-Encoding", "gzip");
@@ -202,7 +233,7 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
 
   const needIds = cfg.itemId !== "same" || cfg.groupId !== "same";
   const raw = needIds ? await rawIdMap(feed, settings) : undefined;
-  const chunks = rewrite(xmlGz, cfg, country, format, raw);
+  const chunks = rewrite(xmlGz, cfg, country, format, raw, columns);
   if (gzipOk) {
     headers.set("Content-Encoding", "gzip");
     return new Response(gzipStream(chunks), { headers });

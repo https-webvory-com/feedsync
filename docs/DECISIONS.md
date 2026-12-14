@@ -153,3 +153,9 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Move to Polaris 2 now.** Stable since 2026-10-22, no component or prop changes from
   1.1 (visual release only), required for Built for Shopify by 2027-05-01, and it gives the app the new
   admin look automatically. One URL in `app/polaris.ts` for server preload, AppProvider and login.
+- **2026-12-14 — Hand edits share the imported-values store.** One precedence rule for merchants
+  ("your values win"), one place to clear them, no migration.
+- **2026-12-14 — Health is checked on the final values for edited / imported variants.** Otherwise a
+  fix made in FeedSync would never clear the problem it fixes.
+- **2026-12-14 — Health history and alerts without a new table.** One FeedActivity row per day is
+  enough for a 90-day chart; alerts are computed on page load from history, fetch log and settings.

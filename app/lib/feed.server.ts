@@ -3,6 +3,9 @@ import db from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import {
   buildFeed,
+  EDITABLE_FIELDS,
+  type EditableField,
+  checkItem,
   applyRules,
   ruleMatches,
   googleXmlChunks,
@@ -32,6 +35,7 @@ import {
   type GoogleItem,
   type FeedIssue,
 } from "./feed";
+import { healthOf, recordHealth } from "./history.server";
 import { errorSummary, gunzipChunks, gunzipJson, gzipChunks, gzipJson, gzipStream } from "./gzip.server";
 import { fetchGrantedScopes, fetchProductById, fetchProductSample, fetchProducts, fetchShopInfo } from "./products.server";
 
@@ -224,14 +228,29 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
     excluded: blocklist.has(item.item_group_id) || undefined,
   }));
   // Review apps match on SKU or other IDs; only the XML for Google changes, admin screens keep Shopify IDs.
+  const keptAt = result.items.flatMap((item, i) => (blocklist.has(item.item_group_id) ? [] : [i]));
+  const overrides = await readOverrides(feed.id);
   const feedItems = applyOverrides(
-    formatFeedIds(
-      result.items.filter((i) => !blocklist.has(i.item_group_id)),
-      settings.integrations,
-      settings.targetCountries[0] ?? "US",
-    ),
-    await readOverrides(feed.id),
+    formatFeedIds(keptAt.map((i) => result.items[i]), settings.integrations, settings.targetCountries[0] ?? "US"),
+    overrides,
   );
+  // Edited or imported values change what Google gets, so those variants are checked again on their
+  // final values (a gender added by hand clears "missing gender").
+  if (Object.keys(overrides).length) {
+    feedItems.forEach((final, k) => {
+      if (!overrides[final.id]) return;
+      const compact = compactItems[keptAt[k]];
+      const { score, issues } = checkItem(final);
+      Object.assign(compact, {
+        title: final.title,
+        brand: final.brand,
+        gtin: final.gtin,
+        sku: final.mpn,
+        score,
+        issues,
+      });
+    });
+  }
   const stats = summarize(compactItems);
   signal.throwIfAborted();
   step(92, "Saving your feed");
@@ -262,6 +281,8 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
     select: { id: true },
   });
   rememberItems(shop, generatedAt.getTime(), compactItems);
+  // Feed health over time (Analytics chart, Home alerts). A failure here never fails the sync.
+  await recordHealth(shop, healthOf(compactItems)).catch((err) => console.warn(`[feed] health history: ${errorSummary(err)}`));
 }
 
 /**
@@ -898,7 +919,8 @@ export async function getProductDetail(admin: Admin, shop: string, productId: st
     { filter, rules: settings.rulesEnabled ? parseRules(feed.rulesJson) : [] },
   );
   const overrides = await readOverrides(feed.id);
-  const final = applyOverrides(formatFeedIds(result.items, settings.integrations, settings.targetCountries[0] ?? "US"), overrides);
+  const formatted = formatFeedIds(result.items, settings.integrations, settings.targetCountries[0] ?? "US");
+  const final = applyOverrides(formatted, overrides);
 
   return {
     product: {
@@ -914,12 +936,20 @@ export async function getProductDetail(admin: Admin, shop: string, productId: st
       variantCount: product.variants.length,
     },
     excluded: (filter.excludeProductIds ?? []).includes(productId),
-    variants: result.checked.map((c, i) => ({
-      variantId: c.item.id,
-      item: final[i],
-      score: c.score,
-      issues: c.issues,
-    })),
+    variants: result.checked.map((c, i) => {
+      const edited = overrides[final[i].id] ?? {};
+      // Edited values change what Google gets, so check the final values (same as a sync does).
+      const check = Object.keys(edited).length ? checkItem(final[i]) : c;
+      return {
+        variantId: c.item.id,
+        item: final[i],
+        /** Values before edits and imports: what "Reset" goes back to. */
+        base: Object.fromEntries(EDITABLE_FIELDS.map((f) => [f, String(formatted[i][f] ?? "")])) as Record<EditableField, string>,
+        edited: Object.keys(edited).filter((f) => (EDITABLE_FIELDS as readonly string[]).includes(f)) as EditableField[],
+        score: check.score,
+        issues: check.issues,
+      };
+    }),
     imported: final.some((item) => !!overrides[item.id]),
     rulesOn: settings.rulesEnabled,
     lastSynced: feed.lastGeneratedAt,
@@ -1030,7 +1060,7 @@ export async function previewRule(admin: Admin, shop: string, input: unknown): P
 // ---------------------------------------------------------------------------
 
 /** Marks a guide step done by hand (or not), or hides / shows the guide. No feed rebuild. */
-export async function updateOnboarding(shop: string, change: { step?: string; done?: boolean; hidden?: boolean }) {
+export async function updateOnboarding(shop: string, change: { step?: string; done?: boolean; hidden?: boolean; dismissAlert?: string }) {
   const feed = await getOrCreateFeed(shop);
   const settings = parseFeedSettings(feed.settingsJson);
   const o = settings.onboarding;
@@ -1039,6 +1069,56 @@ export async function updateOnboarding(shop: string, change: { step?: string; do
     o.done = change.done === false ? o.done.filter((s) => s !== step) : [...new Set([...o.done, step])];
   }
   if (typeof change.hidden === "boolean") o.hidden = change.hidden;
+  if (change.dismissAlert && change.dismissAlert.length <= 120) o.dismissedAlerts = [...new Set([...o.dismissedAlerts, change.dismissAlert])].slice(-30);
   await db.feed.update({ where: { id: feed.id }, data: { settingsJson: JSON.stringify(settings) }, select: { id: true } });
   return o;
+}
+
+// ---------------------------------------------------------------------------
+// Product edits (product page > Edit for Google)
+// ---------------------------------------------------------------------------
+
+
+
+const FIELD_MAX: Partial<Record<EditableField, number>> = { title: 150, description: 5000 };
+const ALLOWED: Partial<Record<EditableField, string[]>> = {
+  gender: ["male", "female", "unisex"],
+  age_group: ["newborn", "infant", "toddler", "kids", "adult"],
+  condition: ["new", "refurbished", "used"],
+};
+
+/**
+ * Saves hand edits for some feed items: `set` values win over Shopify, rules and metafields; `clear`
+ * fields go back to them. Items are the feed item IDs shown on the product page. Rebuilds the feed.
+ */
+export async function saveProductEdits(shop: string, input: unknown): Promise<{ ok: boolean; message: string }> {
+  const raw = (input && typeof input === "object" ? input : {}) as { itemIds?: unknown; set?: unknown; clear?: unknown };
+  const itemIds = Array.isArray(raw.itemIds) ? raw.itemIds.map(String).filter((id) => id && id.length <= 120).slice(0, 100) : [];
+  if (!itemIds.length) return { ok: false, message: "Pick a variant to edit" };
+
+  const set: Partial<Record<EditableField, string>> = {};
+  for (const [k, v] of Object.entries((raw.set && typeof raw.set === "object" ? raw.set : {}) as Record<string, unknown>)) {
+    if (!(EDITABLE_FIELDS as readonly string[]).includes(k) || typeof v !== "string") continue;
+    const field = k as EditableField;
+    const value = v.trim().replace(/\s+/g, field === "description" ? " " : " ").slice(0, FIELD_MAX[field] ?? 500);
+    if (!value) continue;
+    if (ALLOWED[field] && !ALLOWED[field]!.includes(value)) return { ok: false, message: `Pick a valid ${field.replace("_", " ")}` };
+    set[field] = value;
+  }
+  const clear = Array.isArray(raw.clear) ? raw.clear.filter((f): f is EditableField => (EDITABLE_FIELDS as readonly string[]).includes(String(f))) : [];
+  if (!Object.keys(set).length && !clear.length) return { ok: false, message: "Nothing changed" };
+
+  const feed = await getOrCreateFeed(shop);
+  const overrides = await readOverrides(feed.id);
+  for (const id of itemIds) {
+    const next = { ...overrides[id], ...set };
+    for (const f of clear) delete next[f];
+    if (Object.keys(next).length) overrides[id] = next;
+    else delete overrides[id];
+  }
+  const paused = parseFeedSettings(feed.settingsJson).paused;
+  // The stored feed keeps serving while the new one is built in the background.
+  await db.feed.update({ where: { id: feed.id }, data: { overridesGz: gzipJson(overrides) }, select: { id: true } });
+  startSync(shop);
+  return { ok: true, message: paused ? "Saved. Your feed is paused, so Google gets it after you resume." : "Saved. Google gets it with the next feed update." };
 }

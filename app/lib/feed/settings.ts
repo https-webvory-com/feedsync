@@ -62,6 +62,8 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 export interface Onboarding {
   done: OnboardingStep[];
   hidden: boolean;
+  /** Home alerts the merchant closed (keys include when it happened, so a new one shows again). */
+  dismissedAlerts: string[];
 }
 
 function parseOnboarding(v: unknown): Onboarding {
@@ -69,6 +71,7 @@ function parseOnboarding(v: unknown): Onboarding {
   return {
     done: Array.isArray(o.done) ? ONBOARDING_STEPS.filter((s) => (o.done as unknown[]).includes(s)) : [],
     hidden: o.hidden === true,
+    dismissedAlerts: Array.isArray(o.dismissedAlerts) ? o.dismissedAlerts.map(String).filter((k) => k.length <= 120).slice(-30) : [],
   };
 }
 
@@ -139,7 +142,7 @@ export const DEFAULT_FEED_SETTINGS: FeedSettings = {
   power: DEFAULT_POWER,
   channels: DEFAULT_CHANNELS,
   customFeeds: [],
-  onboarding: { done: [], hidden: false },
+  onboarding: { done: [], hidden: false, dismissedAlerts: [] },
 };
 
 export const MAX_IMAGE_POSITION = 10;

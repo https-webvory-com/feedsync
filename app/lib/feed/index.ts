@@ -9,6 +9,7 @@ export * from "./customization.js";
 export * from "./integrations.js";
 export * from "./powertools.js";
 export * from "./channels.js";
+export * from "./editable.js";
 export { mapProduct, lastId } from "./mapper.js";
 export { applyRules, ruleMatches } from "./rules.js";
 export { checkItem, READY_SCORE } from "./health.js";

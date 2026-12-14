@@ -2771,3 +2771,158 @@ a:focus-visible,
   outline: 2px solid var(--fs-focus);
   outline-offset: 2px;
 }
+
+/* Product photos v3 (owner: slider looked heavy): hidden scrollbar, round arrows, photo counter. */
+.fs-pd-photo-wrap { position: relative; }
+.fs-pd-photo-wrap:hover .fs-pd-nav, .fs-pd-nav:focus-visible { opacity: 1; }
+.fs-pd-nav {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: -15px;
+  padding: 0;
+  border: 1px solid var(--fs-border);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--fs-shadow-hover);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 220ms var(--fs-ease);
+}
+.fs-pd-nav--prev { left: 8px; }
+.fs-pd-nav--next { right: 8px; }
+@media (hover: none) { .fs-pd-nav { opacity: 1; } }
+.fs-pd-photo__count {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fs-pd-slider { position: relative; }
+.fs-pd-strip { scroll-behavior: smooth; scrollbar-width: none; padding: 2px 0; }
+.fs-pd-strip::-webkit-scrollbar { display: none; }
+.fs-pd-slide {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  padding: 0;
+  border: 1px solid var(--fs-border);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--fs-shadow-hover);
+  cursor: pointer;
+}
+.fs-pd-slide:hover, .fs-pd-nav:hover { border-color: #b5b5b5; }
+.fs-pd-slide--prev { left: -6px; }
+.fs-pd-slide--next { right: -6px; }
+
+/* ---------- Edit for Google ---------- */
+.fs-pd-edit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fs-pd-edit-row > s-button { margin-inline-start: auto; }
+.fs-edit-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--fs-magic-bg);
+  color: var(--fs-magic-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: middle;
+}
+.fs-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px 16px; }
+.fs-edit-field { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fs-edit-field--wide { grid-column: 1 / -1; }
+.fs-edit-field__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fs-edit-field__head:empty { display: none; }
+.fs-edit-reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fs-focus);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.fs-edit-reset:hover { text-decoration: underline; }
+.fs-edit-count { align-self: flex-end; color: var(--fs-text-subdued); font-size: 11px; font-variant-numeric: tabular-nums; }
+.fs-edit-count.is-near { color: var(--fs-warning-fg); font-weight: 600; }
+.fs-edit-more { border: 1px solid var(--fs-border); border-radius: var(--fs-radius); }
+
+/* ---------- Feed health over time ---------- */
+.fs-hh-kpis { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--fs-text-subdued); }
+.fs-hh-kpis strong { color: #303030; font-size: 16px; }
+.fs-hh-delta { margin-inline-start: 4px; padding: 1px 6px; border-radius: 999px; background: var(--fs-neutral-bg); color: var(--fs-neutral-fg); font-size: 12px; }
+.fs-hh-delta.is-good { background: var(--fs-success-bg); color: var(--fs-success-fg); }
+.fs-hh-delta.is-bad { background: var(--fs-critical-bg); color: var(--fs-critical-fg); }
+.fs-hh-chart { position: relative; }
+.fs-hh-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.fs-hh-grid { stroke: var(--fs-border); stroke-width: 1; }
+.fs-hh-axis { fill: var(--fs-text-subdued); font-size: 11px; }
+.fs-hh-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.fs-hh-end { stroke: #fff; stroke-width: 2; }
+.fs-hh-label { font-size: 11px; font-weight: 600; }
+.fs-hh-cross { stroke: #8a8a8a; stroke-width: 1; stroke-dasharray: 3 3; }
+.fs-hh-tip {
+  position: absolute;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius);
+  background: #fff;
+  box-shadow: var(--fs-shadow-hover);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.fs-hh-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fs-hh-foot .fs-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+
+/* ---------- Home alerts ---------- */
+.fs-alerts { display: flex; flex-direction: column; gap: 4px; }
+.fs-alert { flex-wrap: wrap; }
+.fs-alert .fs-row__body { flex: 1 1 280px; gap: 2px; }
+
+/* ---------- Custom feed columns ---------- */
+.fs-cols { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; scrollbar-width: thin; }
+.fs-cols__row { display: grid; grid-template-columns: 24px minmax(160px, 240px) minmax(120px, 1fr) auto; align-items: center; gap: 8px; }
+.fs-cols__n { color: var(--fs-text-subdued); font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
+.fs-cols__tools { display: flex; }
+@media (max-width: 640px) { .fs-cols__row { grid-template-columns: 20px 1fr; } .fs-cols__row > :nth-child(n + 3) { grid-column: 2; } }
+
+/*
+ * Light shadows everywhere (owner, 2026-12-14: shadows looked heavy in the new admin look).
+ * Polaris 2 sets its card shadow inside each component; a value set on the element itself from
+ * outside wins over that, so the variables are set on the elements, not only on :root.
+ */
+:root {
+  --fs-shadow: 0 1px 1px rgba(26, 26, 26, 0.03);
+  --fs-shadow-hover: 0 1px 4px rgba(26, 26, 26, 0.05);
+}
+html s-section,
+html s-banner,
+html s-box {
+  --p-shadow-container-6e076: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --p-shadow-section-6e076: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --p-shadow-banner-6e076: 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --p-shadow-container-f4125: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --p-shadow-banner-f4125: 0 0 0 1px rgba(0, 0, 0, 0.06);
+}

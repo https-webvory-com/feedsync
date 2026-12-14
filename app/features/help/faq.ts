@@ -118,6 +118,14 @@ export const FAQ: FaqCategory[] = [
         link: { label: "Open Products", to: "/app/products" },
       },
       {
+        q: "Can I change one product's values for Google?",
+        a: [
+          "Yes. Open the product's page and click Edit for Google. Change the title, description, brand, GTIN, category, color, size, gender, age group, custom labels and more, for one variant or all of them.",
+          "Only what Google gets changes; your product in Shopify stays as it is. An edited value shows an \"Edited\" tag, and \"Use Shopify value\" takes it back.",
+        ],
+        link: { label: "Open Products", to: "/app/products" },
+      },
+      {
         q: "How do I exclude products from the feed?",
         a: [
           "On Products, tick the products and choose Exclude. They stay visible in FeedSync under Excluded and you can include them again at any time.",
@@ -282,7 +290,7 @@ export const FAQ: FaqCategory[] = [
       },
       {
         q: "Which wins when values conflict?",
-        a: ["From weakest to strongest: Shopify data, then metafield mappings, then feed rules, then imported CSV values."],
+        a: ["From weakest to strongest: Shopify data, then metafield mappings, then feed rules, then your own edits and imported CSV values."],
       },
       {
         q: "What does AI optimization do?",
@@ -343,6 +351,13 @@ export const FAQ: FaqCategory[] = [
         ],
       },
       {
+        q: "Can a custom feed use its own column names?",
+        a: [
+          "Yes. In Channels > Custom feeds, add or edit a feed and choose \"My own columns\": pick which values to send, in which order, and the name of each column (for example product_name or image_url). CSV gets them as the header row; XML gets one tag per column.",
+        ],
+        link: { label: "Open Custom feeds", to: "/app/channels/custom" },
+      },
+      {
         q: "What happens when I turn a channel off or delete a custom feed?",
         a: ["Its URL stops working right away and the platform gets an error on its next fetch, so products stop updating there. Turning it back on brings back the same URL."],
       },
@@ -365,6 +380,14 @@ export const FAQ: FaqCategory[] = [
         a: [
           "Those numbers come from Google Merchant Center. They appear once your Google account is connected. Until then FeedSync never shows made-up numbers.",
         ],
+      },
+      {
+        q: "How do I see if my feed is getting better?",
+        a: [
+          "Analytics > Feed health over time charts Ready % and feed score per day for the last 30 or 90 days, with how ready, score and blocked moved. Point at a day to see its numbers.",
+          "Home also shows \"Needs your attention\" when blocked variants jump, Ready drops 5 points or more, Google or a channel stops reading your feed, or the feed is paused.",
+        ],
+        link: { label: "Open Analytics", to: "/app/analytics" },
       },
       {
         q: "What does “Product details” on Analytics show?",

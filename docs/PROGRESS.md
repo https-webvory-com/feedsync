@@ -771,3 +771,61 @@ Products layout). Product names on Products now open it; "Edit in Shopify" is on
   `polaris-2.js` in the preload Link header and the login page loads it.
 - Still to do (owner): look at the app in the updated admin (dev store with feature preview
   `new_admin_design`) and in today's admin.
+
+## 44. Commit (2026-12-14)
+- Commit `77eb591` pushed to `main`: sections 41–43 (setup guide, accessibility pass, Polaris 2). Checked:
+  `.env` and the SQLite database stay ignored, no keys in the diff.
+
+## 45. User and testing guide (2026-12-14)
+- Claude doc "FeedSync user and testing guide": https://claude.ai/artifact/5STXrLHxVbYK1idw4kgAHt
+  (what the app does, setup, key ideas, every page, 23 manual tests with a Result column, what is not live).
+  Update it when features change.
+- Claude doc "FeedSync step-by-step testing guide" (short, owner asked for simple): https://claude.ai/artifact/DBMmNQ4DzJj22SpDCbg2XS
+  25 tests in 6 short tables (What to do · What you should see · Result Pass/Fail).
+
+---
+
+## 46. Product page: photo slider + Edit for Google (2026-12-14)
+- Photo strip: no visible scrollbar, round ‹ › buttons only when more photos are hidden, mouse wheel
+  scrolls sideways, the chosen photo scrolls into view; arrows and a "2 / 6" counter on the big photo.
+- **Edit for Google** (`features/products/EditForGoogle.tsx`): on the product page, edit title,
+  description, brand, GTIN, MPN, Google category, product type, condition, color, size, material,
+  pattern, gender, age group and custom labels 0–4 for this variant or all variants. Key fields first,
+  "Show all 19 fields"; character counts for title (150) and description (5,000); gender / age group /
+  condition as dropdowns with Google's values. Edited values show an "Edited" tag (in the form and the
+  attribute table); "Use Shopify value" takes one back; a value equal to Shopify's or emptied clears the edit.
+- Server: `saveProductEdits()` stores edits with imported values (`overridesGz`, same precedence: they
+  win over Shopify, metafields and rules), validates fields and choice values, keeps the stored feed
+  serving and rebuilds in the background. `EDITABLE_FIELDS` in `lib/feed/editable.ts` (shared).
+- **Health now counts edits and imports:** a sync re-checks every variant with an edit or imported
+  value on its final values (so adding a gender by hand clears "missing gender"); the product page does
+  the same. Before, scores ignored imported values.
+- Tested on the dev store: product with missing gender/age group, score 88 → edit all 6 variants →
+  each 100 with no issues and "Edited"; invalid gender refused; nothing-changed refused; clearing one
+  variant restores only that one. Overrides and sync status restored after the test.
+- Help: new answer "Can I change one product's values for Google?"; precedence answer updated.
+- Verified: typecheck, lint, build.
+
+---
+
+## 47. Feed health history, Home alerts, custom feed columns, light shadows (2026-12-14)
+- **History** (`lib/history.server.ts`): one record per day after each sync (FeedActivity type
+  `health`, JSON: score, ready %, ready / attention / blocked / excluded, items; 120 days). Analytics
+  seeds today's point from the snapshot on first visit. Checked on the dev store: counts equal Home's
+  (209,679 ready, 881 attention, 3,015 blocked, score 87, 98%); a second save the same day updates, not adds.
+- **Analytics > Feed health over time** (`HealthHistoryCard`): 30 / 90 days; Ready % and feed score lines
+  on one 0–100 axis that zooms to the data; change since the start for ready, score, blocked (green /
+  red); crosshair readout on hover; end labels + legend; hidden list for screen readers. Colours
+  validated with the dataviz checker (info blue / magic purple: CVD ΔE 10.3, pass).
+- **Home > Needs your attention** (`lib/alerts.server.ts`, `AlertsCard`): blocked up by ≥10 and ≥1% since
+  the previous day, Ready down ≥5 points, Google or an enabled channel not reading for 3+ days, feed
+  paused. Max 3, each with its next step and ×; dismissing hides that occurrence only
+  (`onboarding.dismissedAlerts`). Rules unit-tested on sample data.
+- **Custom feed columns**: "Standard columns" or "My own columns" (value + name, reorder, remove, add,
+  "Start with common columns", first-line preview). Names cleaned for CSV / XML (`product name` →
+  `product_name`), duplicates dropped, max 40. CSV: header + rows; XML: `<products><product>` with a
+  tag per column. Tested on the dev server (CSV and XML), settings restored.
+- **Shadows**: Polaris 2 sets its card shadow inside each component, so the light values are now set on
+  `s-section`, `s-banner`, `s-box` themselves (2.0 and 1.x names); our own card shadows lighter.
+- Help: answers for custom feed columns and feed health / alerts.
+- Verified: typecheck, lint, build.

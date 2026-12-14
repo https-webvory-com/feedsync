@@ -169,7 +169,7 @@ export function readImport(text: string): ImportResult {
   return { overrides, rows: count, columns: [...used], ignored: [...new Set(ignored)] };
 }
 
-const csvCell = (v: unknown) => {
+export const csvCell = (v: unknown) => {
   const s = Array.isArray(v) ? v.join(",") : String(v ?? "");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };

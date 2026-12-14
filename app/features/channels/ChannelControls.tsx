@@ -1,5 +1,6 @@
 import { useAppBridge } from "@shopify/app-bridge-react";
-import type { ChannelGroupIdFormat, ChannelItemIdFormat, ChannelSettings, ChannelUtm } from "../../lib/feed/channels";
+import { COLUMN_FIELDS, MAX_COLUMNS, cleanColumnName, type ChannelGroupIdFormat, type ChannelItemIdFormat, type ChannelSettings, type ChannelUtm, type CustomColumn } from "../../lib/feed/channels";
+import { arrowNav } from "../../components/a11y";
 import type { Tone } from "../../components/ui";
 import { Dropdown } from "../../components/Dropdown";
 import { CountryFlag } from "../settings/CountryFlag";
@@ -196,6 +197,87 @@ export function IdFormatFields({
           <mark>{group.value === "same" ? "same as Google" : group.example}</mark>
         </code>
       </div>
+    </s-stack>
+  );
+}
+
+const COMMON_COLUMNS = ["id", "title", "description", "link", "image_link", "price", "sale_price", "availability", "brand", "gtin"];
+
+/** Custom feed columns: Google's standard set, or the merchant's own list (field + name, in order). */
+export function ColumnsEditor({ value, onChange }: { value: CustomColumn[]; onChange: (next: CustomColumn[]) => void }) {
+  const own = value.length > 0;
+  const fill = (fields: string[]) => onChange(fields.map((f) => ({ field: f, name: f })));
+  const set = (i: number, patch: Partial<CustomColumn>) => onChange(value.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= value.length) return;
+    const next = [...value];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+
+  return (
+    <s-stack direction="block" gap="small">
+      <div className="fs-segmented" role="radiogroup" aria-label="Columns" tabIndex={-1} onKeyDown={arrowNav}>
+        <button type="button" role="radio" aria-checked={!own} onClick={() => onChange([])}>
+          Standard columns
+        </button>
+        <button type="button" role="radio" aria-checked={own} onClick={() => !own && fill(COMMON_COLUMNS)}>
+          My own columns
+        </button>
+      </div>
+      {!own ? (
+        <s-text color="subdued">Google&apos;s format with every value. Right for most platforms.</s-text>
+      ) : (
+        <>
+          <div className="fs-cols">
+            {value.map((c, i) => (
+              <div key={`${c.field}-${i}`} className="fs-cols__row">
+                <span className="fs-cols__n">{i + 1}</span>
+                <Dropdown
+                  label="Value"
+                  labelHidden
+                  value={c.field}
+                  options={COLUMN_FIELDS}
+                  onChange={(field) => set(i, { field, name: c.name === c.field ? field : c.name })}
+                  width="240px"
+                />
+                <s-text-field
+                  label="Column name"
+                  labelAccessibilityVisibility="exclusive"
+                  value={c.name}
+                  onInput={(e) => set(i, { name: e.currentTarget.value })}
+                  onBlur={(e) => set(i, { name: cleanColumnName(e.currentTarget.value) || c.field })}
+                />
+                <span className="fs-cols__tools">
+                  <s-button variant="tertiary" icon="arrow-up" accessibilityLabel="Move up" disabled={i === 0} onClick={() => move(i, -1)} />
+                  <s-button variant="tertiary" icon="arrow-down" accessibilityLabel="Move down" disabled={i === value.length - 1} onClick={() => move(i, 1)} />
+                  <s-button variant="tertiary" icon="x" accessibilityLabel="Remove column" disabled={value.length === 1} onClick={() => onChange(value.filter((_, j) => j !== i))} />
+                </span>
+              </div>
+            ))}
+          </div>
+          <s-stack direction="inline" gap="small">
+            <s-button
+              icon="plus"
+              disabled={value.length >= MAX_COLUMNS}
+              onClick={() => {
+                const next = COLUMN_FIELDS.find((f) => !value.some((c) => c.field === f.value))?.value ?? "custom_label_0";
+                onChange([...value, { field: next, name: next }]);
+              }}
+            >
+              Add column
+            </s-button>
+            <s-button variant="tertiary" onClick={() => fill(COMMON_COLUMNS)}>
+              Start with common columns
+            </s-button>
+          </s-stack>
+          <div className="fs-ch-preview">
+            <span className="fs-ch-preview__label">First line of the file</span>
+            <code>{value.map((c) => c.name).join(",")}</code>
+          </div>
+        </>
+      )}
     </s-stack>
   );
 }

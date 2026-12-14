@@ -13,6 +13,7 @@ import { IconTile } from "../components/ui";
 import { countryName } from "../features/settings/locales";
 import {
   ChannelMark,
+  ColumnsEditor,
   CountryChips,
   FeedUrlList,
   IdFormatFields,
@@ -63,7 +64,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 };
 
-type Draft = Pick<CustomFeed, "name" | "format" | "countries" | "utm" | "itemId" | "groupId"> & { id?: string };
+type Draft = Pick<CustomFeed, "name" | "format" | "countries" | "utm" | "itemId" | "groupId" | "columns"> & { id?: string };
 
 const EMPTY: Draft = {
   name: "",
@@ -72,6 +73,7 @@ const EMPTY: Draft = {
   utm: { source: "", medium: "", campaign: "" },
   itemId: "same",
   groupId: "same",
+  columns: [],
 };
 
 const hideModal = (id: string) =>
@@ -159,7 +161,7 @@ export default function CustomFeedsPage() {
                     variant="tertiary"
                     accessibilityLabel={`Edit ${f.name}`}
                     onClick={() =>
-                      openForm({ id: f.id, name: f.name, format: f.format, countries: f.countries, utm: f.utm, itemId: f.itemId, groupId: f.groupId })
+                      openForm({ id: f.id, name: f.name, format: f.format, countries: f.countries, utm: f.utm, itemId: f.itemId, groupId: f.groupId, columns: f.columns })
                     }
                   />
                   <s-button
@@ -200,6 +202,8 @@ export default function CustomFeedsPage() {
           </s-grid>
           <s-text type="strong">Countries</s-text>
           <CountryChips targets={d.targets} value={draft.countries} onChange={(countries) => set({ countries })} />
+          <s-text type="strong">Columns</s-text>
+          <ColumnsEditor value={draft.columns} onChange={(columns) => set({ columns })} />
           <s-text type="strong">UTM tracking</s-text>
           <UtmFields value={draft.utm} onChange={(utm) => set({ utm })} />
           <IdFormatFields value={draft} onChange={set} />

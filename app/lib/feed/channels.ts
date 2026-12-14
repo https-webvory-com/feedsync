@@ -150,6 +150,72 @@ export interface CustomFeed extends ChannelSettings {
   name: string;
   format: FeedFormat;
   updatedAt: string;
+  /**
+   * Own columns, in order: which feed value goes out under which name. Empty = Google's standard
+   * format (XML) or the standard export columns (CSV).
+   */
+  columns: CustomColumn[];
+}
+
+export interface CustomColumn {
+  field: string;
+  name: string;
+}
+
+/** Feed values a custom column can carry. */
+export const COLUMN_FIELDS: { value: string; label: string }[] = [
+  { value: "id", label: "Item ID" },
+  { value: "item_group_id", label: "Group ID" },
+  { value: "title", label: "Title" },
+  { value: "description", label: "Description" },
+  { value: "link", label: "Product link" },
+  { value: "image_link", label: "Main image" },
+  { value: "additional_image_link", label: "More images" },
+  { value: "availability", label: "Availability" },
+  { value: "price", label: "Price" },
+  { value: "sale_price", label: "Sale price" },
+  { value: "brand", label: "Brand" },
+  { value: "gtin", label: "GTIN" },
+  { value: "mpn", label: "MPN" },
+  { value: "condition", label: "Condition" },
+  { value: "google_product_category", label: "Google category" },
+  { value: "product_type", label: "Product type" },
+  { value: "color", label: "Color" },
+  { value: "size", label: "Size" },
+  { value: "material", label: "Material" },
+  { value: "pattern", label: "Pattern" },
+  { value: "gender", label: "Gender" },
+  { value: "age_group", label: "Age group" },
+  { value: "custom_label_0", label: "Custom label 0" },
+  { value: "custom_label_1", label: "Custom label 1" },
+  { value: "custom_label_2", label: "Custom label 2" },
+  { value: "custom_label_3", label: "Custom label 3" },
+  { value: "custom_label_4", label: "Custom label 4" },
+];
+
+export const MAX_COLUMNS = 40;
+const COLUMN_SET = new Set(COLUMN_FIELDS.map((f) => f.value));
+
+/** A column name that works as a CSV header and as an XML tag: letters, digits, _ - . (starts with a letter or _). */
+export function cleanColumnName(v: unknown): string {
+  const s = typeof v === "string" ? v.trim().replace(/\s+/g, "_").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60) : "";
+  return /^[A-Za-z_]/.test(s) ? s : s ? `_${s}` : "";
+}
+
+export function parseColumns(v: unknown): CustomColumn[] {
+  if (!Array.isArray(v)) return [];
+  const names = new Set<string>();
+  const out: CustomColumn[] = [];
+  for (const c of v) {
+    const o = (c && typeof c === "object" ? c : {}) as Partial<CustomColumn>;
+    const field = String(o.field ?? "");
+    const name = cleanColumnName(o.name) || field;
+    if (!COLUMN_SET.has(field) || names.has(name)) continue;
+    names.add(name);
+    out.push({ field, name });
+    if (out.length >= MAX_COLUMNS) break;
+  }
+  return out;
 }
 
 export const MAX_CUSTOM_FEEDS = 20;
@@ -215,6 +281,7 @@ export function parseCustomFeed(v: unknown, targets: string[]): CustomFeed | nul
     name,
     format: s.format === "csv" ? "csv" : "xml",
     updatedAt: typeof s.updatedAt === "string" ? s.updatedAt : new Date(0).toISOString(),
+    columns: parseColumns(s.columns),
   };
 }
 

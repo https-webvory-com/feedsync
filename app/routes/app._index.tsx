@@ -9,6 +9,8 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import { getFeedFetches, publicOrigin } from "../lib/channels.server";
+import { getHealthHistory } from "../lib/history.server";
+import { computeAlerts } from "../lib/alerts.server";
 import { getFeedSummary, startSync, stopSync, updateOnboarding } from "../lib/feed.server";
 import { parseFeedSettings } from "../lib/feed";
 import { saveFeedback, shouldAskFeedback } from "../lib/feedback.server";
@@ -17,6 +19,7 @@ import { StatCard, StatGrid } from "../components/ui";
 import { timeAgo } from "../lib/format";
 import { countItems } from "../features/products";
 import {
+  AlertsCard,
   FeedbackCard,
   HomeHero,
   OnboardingGuide,
@@ -26,10 +29,11 @@ import {
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const [summary, askFeedback, fetches] = await Promise.all([
+  const [summary, askFeedback, fetches, history] = await Promise.all([
     getFeedSummary(session.shop),
     shouldAskFeedback(session.shop),
     getFeedFetches(session.shop),
+    getHealthHistory(session.shop, 14),
   ]);
   const counts = countItems(summary.compactItems);
   const settings = parseFeedSettings(summary.feed.settingsJson);
@@ -60,6 +64,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     topIssues: summary.issues.slice(0, 5),
     feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     askFeedback,
+    alerts: computeAlerts({ history, fetches, settings, dismissed: settings.onboarding.dismissedAlerts }),
     guide: {
       hidden: settings.onboarding.hidden,
       done: guideDone,
@@ -86,6 +91,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   if (form.get("intent") === "guide_mark") {
     await updateOnboarding(session.shop, { step: String(form.get("step")), done: form.get("done") === "true" });
+    return { message: "" };
+  }
+  if (form.get("intent") === "alert_dismiss") {
+    await updateOnboarding(session.shop, { dismissAlert: String(form.get("key") ?? "") });
     return { message: "" };
   }
   if (form.get("intent") === "guide_hidden") {
@@ -189,6 +198,7 @@ export default function HomePage() {
               onHide={() => guideFetcher.submit({ intent: "guide_hidden", hidden: "true" }, { method: "post" })}
             />
           )}
+          <AlertsCard alerts={d.alerts} onDismiss={(key) => guideFetcher.submit({ intent: "alert_dismiss", key }, { method: "post" })} />
           <HomeContent d={d} />
           {showFeedback && <FeedbackCard onSubmit={sendFeedback} />}
         </>

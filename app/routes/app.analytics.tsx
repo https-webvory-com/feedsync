@@ -7,6 +7,7 @@ import { authenticate } from "../shopify.server";
 import { getFeedSummary, startSync } from "../lib/feed.server";
 import { parseFeedSettings } from "../lib/feed/settings";
 import { saveFeedback } from "../lib/feedback.server";
+import { getHealthHistory, healthOf, recordHealth } from "../lib/history.server";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { countryName } from "../features/settings/locales";
@@ -14,6 +15,7 @@ import { flagUrl } from "../features/settings/CountryFlag";
 import {
   BrandsCard,
   CoverageCard,
+  HealthHistoryCard,
   GooglePerformance,
   NewsCard,
   PERIODS,
@@ -27,6 +29,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const summary = await getFeedSummary(session.shop);
   const countries = parseFeedSettings(summary.feed.settingsJson).targetCountries;
+  let history = await getHealthHistory(session.shop, 90);
+  // First visit (or no sync today yet): start the history from the current feed, so the chart has a point.
+  if (summary.hasSnapshot && summary.feed.lastGeneratedAt) {
+    const day = summary.feed.lastGeneratedAt.toISOString().slice(0, 10);
+    if (!history.some((p) => p.day === day)) {
+      await recordHealth(session.shop, healthOf(summary.compactItems, day)).catch(() => undefined);
+      history = await getHealthHistory(session.shop, 90);
+    }
+  }
 
   return {
     hasSnapshot: summary.hasSnapshot,
@@ -37,6 +48,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     insights: feedInsights(summary.compactItems),
     issues: summary.issues,
     countries,
+    history,
   };
 };
 
@@ -100,6 +112,9 @@ export default function AnalyticsPage() {
           <GooglePerformance period={period} country={country} countries={countryOptions} onChange={setFilters} />
 
           <s-section heading="Your feed">
+            <div style={{ marginBottom: 16 }}>
+              <HealthHistoryCard history={d.history} />
+            </div>
             {/* Two columns that end level: the last card of each grows (the price chart gets taller). */}
             <div className="fs-an-cols">
               <div className="fs-an-col">
