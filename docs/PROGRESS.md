@@ -959,3 +959,17 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   CAD + /fr-ca link; an item without a local price keeps its price and link). Dev DB restored.
 - Not tested live yet (dev store token expired again): `shopLocales` and the translations bulk query.
 - Verified: typecheck, lint, build.
+
+## 55. Automated tests (2026-12-14)
+- Vitest added (`npm test`, `npm run test:watch`): 14 files, 194 tests, about 2 seconds, no Shopify or network.
+- Covered: mapper, rules, XML/CSV output, health score, integrations, settings parsing, power tools, channels,
+  plans, gzip, sales attribution, Markets local prices, translations, and `serveFeed` (token, uninstall,
+  gzip, 503 while building, per-country language/price/link, plan limits for marketplaces and custom feeds,
+  custom CSV columns, owner stores, fetch log) against an in-memory fake DB (`app/test/fakeDb.ts`).
+- Shared factories in `app/test/fixtures.ts`. Test env values are in `vitest.config.ts`.
+- Windows note: VS Code opens terminals with a lowercase drive (`c:\`), Node/Vite use `C:\`, so Vitest loaded
+  twice and every test failed with "failed to find the current suite". `scripts/test.mjs` starts Vitest from the
+  capital-C path, so always run tests with `npm test`, not `npx vitest`.
+- `npm install` needs `--legacy-peer-deps` here (npm "edgesOut" error); `package-lock.json` is gitignored.
+- Not covered: live Shopify queries (Markets, translations, orders) and billing approval; those need a dev store.
+- Verified: test, typecheck, lint, build.

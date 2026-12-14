@@ -29,7 +29,8 @@ and rules, all without leaving the Shopify admin.
    helpful empty states, good copy and smooth interactions. See [UI_GUIDE.md](./UI_GUIDE.md).
 5. **Speed is a feature.** Every page must meet BFS Web Vitals (LCP ≤ 2.5s, CLS ≤ 0.1,
    INP ≤ 200ms). Rules in [ENGINEERING.md](./ENGINEERING.md).
-6. **Every change passes** `npm run typecheck`, `npm run lint`, `npm run build`.
+6. **Every change passes** `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`.
+   Add or update tests (`*.test.ts` next to the code) for any feed logic you change.
 7. Shopify API work uses the Shopify AI Toolkit (dev MCP): search docs, validate every
    GraphQL operation and Polaris component.
 
@@ -57,6 +58,7 @@ SQLite in dev (Postgres for production, see ROADMAP Phase 4) · Admin GraphQL AP
 | Command | Use |
 | --- | --- |
 | `npm run dev` | Run the app on a dev store (Shopify CLI tunnel) |
+| `npm test` (`npm run test:watch`) | Automated tests (Vitest, 194, ~2s, no Shopify needed) |
 | `npm run typecheck` / `npm run lint` / `npm run build` | Required checks |
 | `npx prisma migrate dev --name <change>` | Schema change (never use `db push`) |
 | `npm run deploy` | Push app config (scopes, webhooks) to Shopify |

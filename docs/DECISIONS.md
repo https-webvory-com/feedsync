@@ -181,3 +181,6 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Multi-language from the store's own Shopify translations, applied per country feed.** No
   machine translation: merchants control the wording, and the landing page (/fr/) shows the same text Google
   sees. Text stored per product (not per variant) to keep large catalogs small; capped at 5 languages.
+- **2026-12-14 — Vitest for automated tests, with a fake DB instead of a real one.** Fast (2s), runs anywhere,
+  and the feed logic (what Google sees) is the part that must never silently break. `npm test` goes through
+  `scripts/test.mjs` because of the Windows drive-letter case issue. Live Shopify calls stay manual.
