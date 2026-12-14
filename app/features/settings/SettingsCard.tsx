@@ -10,13 +10,14 @@ export interface SettingsCardProps {
   description: string;
   learnMore?: string;
   badge?: string;
+  badgeTone?: "info" | "success" | "warning" | "critical" | "neutral";
   /** Optional control on the right of the heading (e.g. a single action button). */
   action?: ReactNode;
   children?: ReactNode;
 }
 
 /** Settings block: colour icon, heading, one short line, Learn more or an action, then controls. */
-export function SettingsCard({ id, heading, icon, tone, description, learnMore, badge, action, children }: SettingsCardProps) {
+export function SettingsCard({ id, heading, icon, tone, description, learnMore, badge, badgeTone = "info", action, children }: SettingsCardProps) {
   return (
     <div id={id} className={`fs-anchor fs-tone-${tone}`}>
       <s-section>
@@ -26,7 +27,7 @@ export function SettingsCard({ id, heading, icon, tone, description, learnMore, 
             <span className="fs-card-head__text">
               <span className="fs-card-head__title">
                 <s-heading>{heading}</s-heading>
-                {badge && <s-badge tone="info">{badge}</s-badge>}
+                {badge && <s-badge tone={badgeTone}>{badge}</s-badge>}
               </span>
               <s-text color="subdued">{description}</s-text>
             </span>

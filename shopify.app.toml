@@ -35,8 +35,10 @@ api_version = "2027-01"
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "read_products"
-# Asked only when a merchant maps a metaobject (Settings > Product customization > Metafields).
-optional_scopes = [ "read_metaobjects", "read_metaobject_definitions" ]
+# Optional, each asked only when the merchant presses its button (lib/optionalScopes.ts):
+# metaobjects (Settings > Metafields), read_markets (Settings > Shopify Markets: local prices),
+# read_orders (Analytics > Sales: last 60 days; needs protected customer data level 1).
+optional_scopes = [ "read_metaobjects", "read_metaobject_definitions", "read_markets", "read_orders" ]
 
 [auth]
 redirect_urls = [ "https://example.com/api/auth" ]

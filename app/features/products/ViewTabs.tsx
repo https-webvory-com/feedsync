@@ -63,7 +63,7 @@ export function ViewTabs(props: ViewTabsProps) {
           >
             {tab.view !== "all" && <span className="fs-dot" />}
             {tab.label}
-            <span className="fs-tab__count">{counts[tab.view].toLocaleString()}</span>
+            <span className="fs-tab__count">{counts[tab.view].toLocaleString("en-US")}</span>
           </button>
         );
       })}

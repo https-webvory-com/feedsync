@@ -50,6 +50,21 @@ module.exports = {
       },
       rules: {
         "react/no-unknown-property": ["error", { ignore: ["variant"] }],
+        // Server and browser must render the same text, or React throws away the server page and
+        // renders it again (the Home "blink"). Pass a fixed locale, e.g. toLocaleString("en-US").
+        "no-restricted-syntax": [
+          "error",
+          {
+            selector:
+              "CallExpression[callee.property.name=/^toLocale(String|DateString|TimeString)$/][arguments.length=0]",
+            message: 'Pass a fixed locale (e.g. "en-US") so server and browser render the same text.',
+          },
+          {
+            selector:
+              "CallExpression[callee.property.name=/^toLocale(String|DateString|TimeString)$/] > Identifier.arguments[name='undefined']",
+            message: 'Pass a fixed locale (e.g. "en-US") so server and browser render the same text.',
+          },
+        ],
       },
     },
 

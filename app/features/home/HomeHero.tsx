@@ -16,13 +16,13 @@ function headline(counts: Record<ProductView, number>, readyPercent: number) {
   }
   if (counts.blocked > 0) {
     return {
-      title: `${counts.blocked.toLocaleString()} variants are blocked from Google`,
+      title: `${counts.blocked.toLocaleString("en-US")} variants are blocked from Google`,
       body: "Google rejects items with errors. Fix these first — each fix puts a product back in front of shoppers.",
     };
   }
   if (counts.attention > 0) {
     return {
-      title: `${readyPercent}% of your feed is ready — ${counts.attention.toLocaleString()} variants can rank higher`,
+      title: `${readyPercent}% of your feed is ready — ${counts.attention.toLocaleString("en-US")} variants can rank higher`,
       body: "These are accepted by Google but miss details like brand, size or category that help them show up.",
     };
   }
@@ -43,7 +43,7 @@ export function HomeHero({ counts, readyPercent }: HomeHeroProps) {
   const { title, body } = headline(counts, readyPercent);
   const cta =
     counts.blocked > 0
-      ? { label: `Fix ${counts.blocked.toLocaleString()} blocked`, href: "/app/products?view=blocked" }
+      ? { label: `Fix ${counts.blocked.toLocaleString("en-US")} blocked`, href: "/app/products?view=blocked" }
       : counts.attention > 0
         ? { label: "Improve listings", href: "/app/products?view=attention" }
         : { label: "View products", href: "/app/products" };

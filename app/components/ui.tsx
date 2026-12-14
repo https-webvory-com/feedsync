@@ -49,7 +49,7 @@ export function StatCard({ label, value, hint, icon, tone, share, to, onClick, s
         {label}
       </span>
       <span className="fs-stat__value">
-        {typeof value === "number" ? value.toLocaleString() : value}
+        {typeof value === "number" ? value.toLocaleString("en-US") : value}
         {share !== undefined && <span className="fs-stat__share">{share}%</span>}
       </span>
       {hint && <span className="fs-stat__hint">{hint}</span>}
@@ -97,7 +97,7 @@ export function StatusBar({ segments, label }: { segments: Segment[]; label: str
             key={s.key}
             className={`fs-bar__seg fs-tone-${s.tone}`}
             style={{ flexGrow: s.value }}
-            title={`${s.label}: ${s.value.toLocaleString()}`}
+            title={`${s.label}: ${s.value.toLocaleString("en-US")}`}
           />
         ))}
       </div>
@@ -108,7 +108,7 @@ export function StatusBar({ segments, label }: { segments: Segment[]; label: str
             <>
               <span className="fs-dot" />
               <span>
-                {s.label} <strong>{s.value.toLocaleString()}</strong> · {pct}%
+                {s.label} <strong>{s.value.toLocaleString("en-US")}</strong> · {pct}%
               </span>
             </>
           );
@@ -158,7 +158,7 @@ export function HealthRing({ segments, value, caption }: { segments: Segment[]; 
             strokeDasharray={`${a.dash} ${c}`}
             strokeDashoffset={-a.offset}
           >
-            <title>{`${a.label}: ${a.value.toLocaleString()}`}</title>
+            <title>{`${a.label}: ${a.value.toLocaleString("en-US")}`}</title>
           </circle>
         ))}
       </svg>

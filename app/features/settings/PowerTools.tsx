@@ -279,7 +279,7 @@ export function ImportExport(p: ImportExportProps) {
   const [filter, setFilter] = useState<"all" | "import" | "export">("all");
   const rows = p.activity.filter((a) => filter === "all" || a.type === filter);
   const date = (iso: string) =>
-    new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
   return (
     <div className="fs-settings-form">
@@ -327,7 +327,7 @@ export function ImportExport(p: ImportExportProps) {
         <div className="fs-value-row fs-value-row--wide">
           <span className="fs-value-row__text">
             <s-text>
-              <b>{p.importedItems.toLocaleString()}</b> products use imported values
+              <b>{p.importedItems.toLocaleString("en-US")}</b> products use imported values
             </s-text>
             <s-text color="subdued">Imported values win over rules and metafields. Empty cells change nothing.</s-text>
           </span>
@@ -355,7 +355,7 @@ export function ImportExport(p: ImportExportProps) {
                 <span className="fs-activity__text">
                   <span className="fs-activity__name">{a.name}</span>
                   <span className="fs-activity__meta">
-                    {a.rows.toLocaleString()} products · {date(a.createdAt)}
+                    {a.rows.toLocaleString("en-US")} products · {date(a.createdAt)}
                     {a.status === "failed" && a.message ? ` · ${a.message}` : ""}
                   </span>
                 </span>
@@ -381,9 +381,13 @@ function usePower({ value, onChange }: PrefProps) {
 }
 
 const PER_COUNTRY_NOTE = "Saved now. Applied when per-country feeds launch with Shopify Markets sync.";
+const LOCAL_PRICE_NOTE = "Local prices come from Shopify Markets on every sync. Up to 10 countries get local prices.";
+const CONNECT_NOTE = "Saved now. Connect Shopify Markets to send local prices; until then every country gets the store currency.";
 
 /** Power tools > Multi-currency: store or local currency per target country. */
-export function CurrencySettings(props: PrefProps & { storeCurrency: string | null }) {
+export function CurrencySettings(
+  props: PrefProps & { storeCurrency: string | null; marketsConnected: boolean; connecting: boolean; onConnect: () => void },
+) {
   const [s, set] = usePower(props);
   const store = props.storeCurrency ?? "Store";
   return (
@@ -393,9 +397,16 @@ export function CurrencySettings(props: PrefProps & { storeCurrency: string | nu
         icon="money"
         tone="success"
         heading="Currency per country"
-        badge="Coming soon"
+        badge={props.marketsConnected ? undefined : "Needs Shopify Markets"}
         description="Shoppers trust prices in their own currency. Choose what each country sees."
-        learnMore={CURRENCY_HELP}
+        learnMore={props.marketsConnected ? CURRENCY_HELP : undefined}
+        action={
+          props.marketsConnected ? undefined : (
+            <s-button variant="primary" icon="globe" loading={props.connecting || undefined} onClick={props.onConnect}>
+              Connect Markets
+            </s-button>
+          )
+        }
       >
         <div className="fs-country-prefs">
           {props.value.targetCountries.map((code) => {
@@ -430,7 +441,7 @@ export function CurrencySettings(props: PrefProps & { storeCurrency: string | nu
             );
           })}
         </div>
-        <s-text color="subdued">{PER_COUNTRY_NOTE}</s-text>
+        <s-text color="subdued">{props.marketsConnected ? LOCAL_PRICE_NOTE : CONNECT_NOTE}</s-text>
       </SettingsCard>
     </div>
   );

@@ -173,7 +173,7 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                     ...issueOptions.map((o) => ({
                       value: o.code,
                       label: o.message,
-                      hint: `${o.count.toLocaleString()} variants`,
+                      hint: `${o.count.toLocaleString("en-US")} variants`,
                     })),
                   ]}
                   onChange={(v) => change({ issue: v })}
@@ -384,9 +384,9 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                 />
               </s-stack>
               <s-text color="subdued">
-                Showing {props.rangeStart.toLocaleString()}–
-                {props.rangeEnd.toLocaleString()} of{" "}
-                {props.filteredCount.toLocaleString()}
+                Showing {props.rangeStart.toLocaleString("en-US")}–
+                {props.rangeEnd.toLocaleString("en-US")} of{" "}
+                {props.filteredCount.toLocaleString("en-US")}
               </s-text>
             </s-grid>
           </s-box>

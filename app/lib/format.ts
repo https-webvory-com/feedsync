@@ -9,8 +9,8 @@ export function timeAgo(date: Date | null): string {
   return `${Math.round(hours / 24)} d ago`;
 }
 
-/** "981.00 CHF" -> "CHF 981.00" in the merchant's locale; falls back to the raw text. */
-export function formatPrice(price: string, locale?: string): string {
+/** "981.00 CHF" -> "CHF 981.00"; falls back to the raw text. One fixed locale, so server and browser render the same text. */
+export function formatPrice(price: string, locale = "en-US"): string {
   const [value, currency] = price.split(" ");
   const n = Number(value);
   if (!currency || !Number.isFinite(n)) return price;

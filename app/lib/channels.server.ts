@@ -36,6 +36,7 @@ export function allowedChannels(settings: FeedSettings, limits: PlanLimits): Cha
   return CHANNEL_IDS.filter((id) => id !== "google" && settings.channels[id].enabled).slice(0, limits.marketplaces);
 }
 import { gunzipChunks, gunzipStream, gzipStream } from "./gzip.server";
+import { loadLocalPrices, localLink, type LocalCountry } from "./markets.server";
 
 /**
  * Marketplaces (Channels page): per-channel and custom feeds. Each one is the stored Google feed,
@@ -103,6 +104,25 @@ const xmlEsc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 const cellText = (v: GoogleItem[string]) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
 
+type LocalTarget = { base: string; country: LocalCountry; priced: boolean };
+
+/**
+ * Shopify Markets: the country's local price, and a link to the market's store URL. An item
+ * without a local price keeps the store price and link, so price and page always match.
+ */
+function localize(item: GoogleItem, local: LocalTarget | null): string {
+  if (!local) return item.link;
+  const { items, root } = local.country;
+  const price = items[item.id];
+  if (price) {
+    item.price = price[0];
+    item.sale_price = price[1];
+  } else if (local.priced) {
+    return item.link;
+  }
+  return localLink(item.link, local.base, root);
+}
+
 /** One item in a custom feed's own columns: a CSV row, or <product> with a tag per column. */
 function columnsLine(item: GoogleItem, columns: CustomColumn[], format: FeedFormat) {
   if (format === "csv") return `${columns.map((c) => csvCell(item[c.field])).join(",")}\r\n`;
@@ -120,12 +140,14 @@ async function* rewrite(
   format: FeedFormat,
   raw: Map<string, RawIds> | undefined,
   columns: CustomColumn[] = [],
+  local: LocalTarget | null = null,
 ): AsyncGenerator<string> {
   const used = new Set<string>();
   const own = columns.length > 0;
   const out = (item: GoogleItem) => {
     const ids = channelIds(item, raw?.get(item.id), cfg, country, used);
-    const next = { ...item, ...ids, link: withChannelUtm(item.link, cfg.utm) };
+    const link = localize(item, local); // sets the local price on item first
+    const next = { ...item, ...ids, link: withChannelUtm(link, cfg.utm) };
     if (own) return columnsLine(next, columns, format);
     return format === "csv" ? itemCsvLine(next) : itemXml(next);
   };
@@ -212,7 +234,9 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
   }
   if (format !== ext) return new Response("Not found", { status: 404 });
 
-  const countries = feedCountries(cfg, settings.targetCountries);
+  // Google serves every target country (?country=), so each can get its Shopify Markets price.
+  const chosen = feedCountries(cfg, settings.targetCountries);
+  const countries = target.kind === "channel" && target.id === "google" ? [...new Set([...chosen, ...settings.targetCountries])] : chosen;
   const country = url.searchParams.get("country")?.toUpperCase() ?? countries[0];
   if (!countries.includes(country)) return new Response("Not found", { status: 404 });
 
@@ -236,7 +260,14 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
   }
   const gzipOk = /\bgzip\b/.test(request.headers.get("Accept-Encoding") ?? "");
 
-  if (format === "xml" && isPlain(cfg) && !columns.length) {
+  const localPrices = await loadLocalPrices(feed);
+  const localCountry = localPrices?.countries[country];
+  const local: LocalTarget | null =
+    localPrices && localCountry
+      ? { base: localPrices.base, country: localCountry, priced: Object.keys(localCountry.items).length > 0 }
+      : null;
+
+  if (format === "xml" && isPlain(cfg) && !columns.length && !local) {
     // Same as the Google feed: send the stored bytes.
     if (gzipOk) {
       headers.set("Content-Encoding", "gzip");
@@ -247,7 +278,7 @@ export async function serveFeed(request: Request, token: string, ext: FeedFormat
 
   const needIds = cfg.itemId !== "same" || cfg.groupId !== "same";
   const raw = needIds ? await rawIdMap(feed, settings) : undefined;
-  const chunks = rewrite(xmlGz, cfg, country, format, raw, columns);
+  const chunks = rewrite(xmlGz, cfg, country, format, raw, columns, local);
   if (gzipOk) {
     headers.set("Content-Encoding", "gzip");
     return new Response(gzipStream(chunks), { headers });

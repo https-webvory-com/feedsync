@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData, useSearchParams } from "react-router";
+import { useFetcher, useLoaderData, useRevalidator, useSearchParams } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
@@ -8,6 +8,9 @@ import { getFeedSummary, startSync } from "../lib/feed.server";
 import { parseFeedSettings } from "../lib/feed/settings";
 import { saveFeedback } from "../lib/feedback.server";
 import { getHealthHistory, healthOf, recordHealth } from "../lib/history.server";
+import { SALES_WINDOWS, getSales, refreshSales, salesView } from "../lib/sales.server";
+import { ORDERS_SCOPES, hasScopes } from "../lib/optionalScopes";
+import { timeAgo } from "../lib/format";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { countryName } from "../features/settings/locales";
@@ -21,14 +24,29 @@ import {
   PERIODS,
   PriceStockCard,
   ProblemsCard,
+  SalesCard,
   feedInsights,
   type Period,
 } from "../features/analytics";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { session } = await authenticate.admin(request);
+  const { session, scopes } = await authenticate.admin(request);
   const summary = await getFeedSummary(session.shop);
-  const countries = parseFeedSettings(summary.feed.settingsJson).targetCountries;
+  const settings = parseFeedSettings(summary.feed.settingsJson);
+  const countries = settings.targetCountries;
+  // Sales (optional read_orders): stored totals, refreshed in the background when old.
+  const ordersAllowed = await scopes
+    .query()
+    .then((s) => hasScopes(s.granted, ORDERS_SCOPES))
+    .catch(() => false);
+  const salesState = ordersAllowed ? await getSales(session.shop, settings) : null;
+  const sales = {
+    allowed: ordersAllowed,
+    loading: salesState?.loading ?? false,
+    error: salesState?.error ?? null,
+    updated: salesState?.fetchedAt ? timeAgo(new Date(salesState.fetchedAt)).toLowerCase() : null,
+    views: salesState?.data ? SALES_WINDOWS.map((w) => salesView(salesState.data!, summary.compactItems, w)) : null,
+  };
   let history = await getHealthHistory(session.shop, 90);
   // First visit (or no sync today yet): start the history from the current feed, so the chart has a point.
   if (summary.hasSnapshot && summary.feed.lastGeneratedAt) {
@@ -49,12 +67,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     issues: summary.issues,
     countries,
     history,
+    sales,
   };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const form = await request.formData();
+  if (form.get("intent") === "sales_refresh") {
+    const summary = await getFeedSummary(session.shop);
+    void refreshSales(session.shop, parseFeedSettings(summary.feed.settingsJson));
+    return { message: "Refreshing sales" };
+  }
+  if (form.get("intent") === "sales_connected") {
+    return { message: "Orders connected. Reading your sales" };
+  }
   if (form.get("intent") === "idea") {
     const idea = String(form.get("message") ?? "").trim();
     if (!idea) return { message: "Write your idea first" };
@@ -71,6 +98,28 @@ export default function AnalyticsPage() {
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   useSyncPolling(d.syncing, d.syncError, d.syncStopped);
+  const revalidator = useRevalidator();
+
+  // Sales are read in the background: check again every 3 seconds until they arrive.
+  useEffect(() => {
+    if (!d.sales.loading) return;
+    const t = setTimeout(() => revalidator.revalidate(), 3000);
+    return () => clearTimeout(t);
+  }, [d.sales.loading, d.sales.updated, revalidator]);
+
+  // read_orders is optional: Shopify asks the merchant, then the loader starts reading orders.
+  const [connecting, setConnecting] = useState(false);
+  const connectOrders = async () => {
+    setConnecting(true);
+    try {
+      const res = await shopify.scopes.request(ORDERS_SCOPES);
+      if (res.result === "granted-all") fetcher.submit({ intent: "sales_connected" }, { method: "post" });
+    } catch {
+      shopify.toast.show("Couldn't ask for permission. Try again.", { isError: true });
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.message) shopify.toast.show(fetcher.data.message);
@@ -110,6 +159,15 @@ export default function AnalyticsPage() {
           <SyncBanner syncing={d.syncing} progress={d.syncProgress} syncError={d.syncError} onRetry={refresh} />
 
           <GooglePerformance period={period} country={country} countries={countryOptions} onChange={setFilters} />
+
+          <s-section accessibilityLabel="Sales">
+            <SalesCard
+              {...d.sales}
+              connecting={connecting}
+              onConnect={connectOrders}
+              onRefresh={() => fetcher.submit({ intent: "sales_refresh" }, { method: "post" })}
+            />
+          </s-section>
 
           <s-section heading="Your feed">
             <div style={{ marginBottom: 16 }}>

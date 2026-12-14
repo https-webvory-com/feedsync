@@ -882,3 +882,59 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   2 px line that turns green up to the last done step; done = green dot with check, next = dark dot with a
   soft pulse and bold label, others = light grey with number; hover tints the step and grows the dot;
   the open step is tinted blue. Narrow screens show the stepper on its own row with only the next / open label.
+
+## 51. Commit (2026-12-14)
+- Pushed to `main`: section 50 (billing, plans, plan card, stepper). `.env` (with FREE_SHOPS) and the
+  SQLite database stay ignored; no keys or store domains in the diff.
+
+## 52. Optional Markets and Orders access, copy confirmation (2026-12-14)
+- **Optional scopes** (`shopify.app.toml` `optional_scopes`, `lib/optionalScopes.ts`): `read_markets` and
+  `read_orders` join the metaobject scopes. Nothing changes until the merchant presses the button;
+  Shopify's own permission dialog asks (`shopify.scopes.request`). Access can be removed in admin > Apps.
+- **Local prices (Shopify Markets)**: Settings > Shopify Markets has "Connect Markets". Once connected,
+  each sync reads every target country's currency and store URL (`marketsResolvedValues`) and, for up to
+  10 countries with another currency, every variant's local price (`contextualPricing`, one Bulk
+  Operation with an alias per country). Stored as `Feed.localPricesGz` (migration
+  `optional_markets_orders`). The country feed (`?country=CA`) gets the local price / sale price and a
+  link to the market's subfolder or domain, so price and landing page match. Variants whose price was set
+  by a rule, an edit or an import keep that price and link. Countries set to "store" in Power tools >
+  Multi-currency keep the store price. A Markets error never fails the sync.
+  The Google feed now answers `?country=` for every target country (it was only the channel's chosen
+  countries). The Markets page lists each country's price status and copies its feed URL; Multi-currency
+  lost its "Coming soon" badge and shows "Connect Markets" until connected.
+- **Analytics > Sales (orders)**: "Show sales data" asks for `read_orders`. A background Bulk Operation reads
+  the last 60 days (Shopify's limit without read_all_orders), skipping test and cancelled orders, and
+  stores totals only in `SalesSnapshot` (per day: orders, sales, feed sales, per channel; per variant:
+  quantity and sales for 7 / 30 / 60 days). No customer data is read or kept. Refreshes in the background
+  when older than 6 hours; Refresh button; the page polls while it reads. Shows sales, orders, sales from
+  shopping feeds (share), feed orders, a daily stacked bar chart (feeds vs other, hover tooltip, hidden
+  list for screen readers), sales by channel, and best sellers with their feed status (Ready / Needs
+  attention / Blocked / Excluded / Not in feed) linking to the product page, plus a warning when best
+  sellers can't show on Google. Feed attribution: `srsltid` on the landing page (Google Shopping / free
+  listings), the feed's or a channel's UTM tags, or a shopping utm_medium. Shop redact deletes the snapshot.
+- **Copy buttons confirm in place** (owner request): `components/CopyButton.tsx` turns green with a check and
+  "Copied" for 2 seconds, no toast (Settings, Markets, Account, Channels feed URLs, Home setup guide). The
+  Products page header button (must be `s-button`) switches to a check icon and "Copied".
+- Tested without Shopify: 25 checks on attribution, order JSONL parsing, 7/30/60-day totals, best-seller
+  feed status, price text, market links; served country feeds on the dev DB (US keeps store price, CA gets
+  local price + sale price + market link, an item without a local price keeps price and link). Found and
+  fixed: the local price was set after the item was copied; the CA URL answered 404. Dev DB restored.
+- **Not tested live yet**: the dev store token had expired (refreshes when `npm run dev` runs), so the
+  `marketsResolvedValues` query, the contextualPricing bulk query with aliases and the orders bulk query
+  have not run against Shopify. Run them on the dev store before release.
+- **Before release**: Dev Dashboard > Settings > Access requests > Protected customer data: request
+  level 1 (customer data, no fields) for orders. Without it the orders query is denied and the Sales card
+  says so. Update the privacy policy (optional order totals).
+- Verified: typecheck, lint, build.
+
+## 53. Home "blink" on load fixed (2026-12-14)
+- Owner: Home flashed two or three times on every load. Cause: numbers were formatted with the default
+  locale (`toLocaleString()`). The server (Node) wrote "213,575", the owner's browser (Indian format)
+  "2,13,575". React found different text while hydrating, threw the server page away and rendered it again,
+  so every entry animation (stat cards rising, bars and rings growing) played a second time.
+- Checked with a temporary request log: one document request per load, no second request (the extra load
+  seen earlier was Vite's one-time reload right after `npm run dev` starts; dev only).
+- Fix: every number and date in the app uses a fixed locale (`"en-US"`, 51 places, `formatPrice` default,
+  Plans renewal date). New lint rule (`.eslintrc.cjs`, `no-restricted-syntax`) refuses `toLocaleString()` /
+  `toLocaleDateString()` / `toLocaleTimeString()` without a locale or with `undefined`.
+- Verified: lint (the rule catches both bad forms), typecheck, build. Debug log removed.

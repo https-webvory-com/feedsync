@@ -12,6 +12,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { useCopy } from "../components/CopyButton";
 import { authenticate } from "../shopify.server";
 import { publicOrigin } from "../lib/channels.server";
 import {
@@ -190,16 +191,8 @@ export default function ProductsPage() {
     setSearchParams(toSearchParams(d.query), { preventScrollReset: true });
   };
 
-  const copyFeedUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(d.feedUrl);
-      shopify.toast.show("Feed URL copied");
-    } catch {
-      shopify.toast.show("Couldn't copy. Select the URL on Home instead.", {
-        isError: true,
-      });
-    }
-  };
+  // Header buttons must be s-button, so the confirmation is the icon and label.
+  const { copied, copy } = useCopy();
 
   const viewPending =
     fetcher.state !== "idle" &&
@@ -223,8 +216,8 @@ export default function ProductsPage() {
       >
         Update feed
       </s-button>
-      <s-button slot="secondary-actions" icon="clipboard" onClick={copyFeedUrl}>
-        Copy feed URL
+      <s-button slot="secondary-actions" icon={copied ? "check" : "clipboard"} onClick={() => copy(d.feedUrl)}>
+        {copied ? "Copied" : "Copy feed URL"}
       </s-button>
       <s-button
         slot="secondary-actions"

@@ -78,6 +78,14 @@ import { arrowNav } from "../components/a11y";
 import { planOf } from "../lib/billing.server";
 import { Gated } from "../components/PlanNote";
 import { PLANS, cheapestPlanWith, type PlanLimits } from "../lib/plans";
+import {
+  fetchCountryMarkets,
+  loadLocalPrices,
+  localPriceSummary,
+  marketsGranted,
+  type CountryMarket,
+} from "../lib/markets.server";
+import { MARKETS_SCOPES } from "../lib/optionalScopes";
 
 type Tab = "feed" | "account" | "customization" | "integration" | "power";
 type Page = "configuration" | "actions" | "shipping" | "markets" | "sync";
@@ -173,6 +181,25 @@ const isPowerPage = (v: string | null): v is PowerPage => POWER_PAGES.some((p) =
 const tabOf = (v: string | null): Tab =>
   v === "account" || v === "customization" || v === "integration" || v === "power" ? v : "feed";
 
+/** Settings > Shopify Markets: access, each target country's market, and local prices in the feed. */
+async function marketsInfo(
+  admin: Parameters<typeof fetchCountryMarkets>[0],
+  scopes: { query: () => Promise<{ granted: string[] }> },
+  feed: { id: string; lastGeneratedAt: Date | null },
+  settings: FeedSettings,
+) {
+  const granted = await scopes
+    .query()
+    .then((s) => marketsGranted(s.granted))
+    .catch(() => false);
+  if (!granted) return { granted, countries: [] as CountryMarket[], live: {} };
+  const [countries, stored] = await Promise.all([
+    fetchCountryMarkets(admin, settings.targetCountries).catch(() => [] as CountryMarket[]),
+    loadLocalPrices(feed).catch(() => null),
+  ]);
+  return { granted, countries, live: localPriceSummary(stored) };
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin, scopes } = await authenticate.admin(request);
   const url = new URL(request.url);
@@ -195,6 +222,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           .catch(() => null)
       : null;
 
+  // Shopify Markets (optional read_markets): checked on the two pages that show it.
+  const marketsPage = pageParam === "markets" || (tabParam === "power" && pageParam === "currency");
+  const markets = marketsPage ? await marketsInfo(admin, scopes, status.feed, status.settings) : null;
+
   const plan = planOf(session.shop, status.settings.billing);
   return {
     plan: { id: plan.id, name: plan.name, limits: plan.limits },
@@ -214,6 +245,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         ? { configured: googleConfigured(), connection: await getGoogleConnection(session.shop).catch(() => null) }
         : null,
     metaobjectsAllowed,
+    markets,
     currency,
     feedUrl: `${publicOrigin(request)}/feeds/${status.feed.token}.xml`,
   };
@@ -283,7 +315,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       const skipped = result.ignored.length ? ` Skipped columns: ${result.ignored.slice(0, 3).join(", ")}.` : "";
       return {
         ok: true,
-        message: result.rows ? `${result.rows.toLocaleString()} products updated.${skipped}` : `No changes found in the file.${skipped}`,
+        message: result.rows ? `${result.rows.toLocaleString("en-US")} products updated.${skipped}` : `No changes found in the file.${skipped}`,
       };
     }
     if (intent === "shop_description") {
@@ -514,20 +546,29 @@ export default function SettingsPage() {
     }
   };
 
+  // Shopify Markets is an optional scope: Shopify asks the merchant, then the feed rebuilds with local prices.
+  const [connectingMarkets, setConnectingMarkets] = useState(false);
+  const connectMarkets = async () => {
+    setConnectingMarkets(true);
+    try {
+      const res = await shopify.scopes.request(MARKETS_SCOPES);
+      if (res.result === "granted-all") {
+        shopify.toast.show("Markets connected. Updating your feed");
+        fetcher.submit({ intent: "sync" }, { method: "post" });
+      }
+    } catch {
+      shopify.toast.show("Couldn't ask for permission. Try again.", { isError: true });
+    } finally {
+      setConnectingMarkets(false);
+    }
+  };
+
   const send = (data: Record<string, string>) => fetcher.submit(data, { method: "post" });
   const save = () => send({ intent: "save", settings: JSON.stringify(draft) });
   const discard = () => setDraft(JSON.parse(savedKey) as FeedSettings);
   const change = (patch: Partial<FeedSettings>) => setDraft((cur) => ({ ...cur, ...patch }));
   const go = (params: Record<string, string>) => setSearchParams(params, { preventScrollReset: true });
 
-  const copyFeedUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(d.feedUrl);
-      shopify.toast.show("Feed URL copied");
-    } catch {
-      shopify.toast.show("Couldn't copy. Select the URL and copy it.", { isError: true });
-    }
-  };
 
   const sentId = String(fetcher.formData?.get("id") ?? "");
   const rulePending =
@@ -607,7 +648,7 @@ export default function SettingsPage() {
             <StatCard
               label="Last sync"
               value={d.lastSynced}
-              hint={d.excludedCount ? `${d.excludedCount.toLocaleString()} products excluded` : "All products included"}
+              hint={d.excludedCount ? `${d.excludedCount.toLocaleString("en-US")} products excluded` : "All products included"}
               icon="clock"
               tone="neutral"
               onClick={() => go({ page: "actions" })}
@@ -786,7 +827,14 @@ export default function SettingsPage() {
               (pending ? (
                 <SettingsPanelSkeleton />
               ) : (
-                <CurrencySettings value={draft} onChange={change} storeCurrency={d.currency} />
+                <CurrencySettings
+                  value={draft}
+                  onChange={change}
+                  storeCurrency={d.currency}
+                  marketsConnected={d.markets?.granted ?? false}
+                  connecting={connectingMarkets}
+                  onConnect={connectMarkets}
+                />
               ))}
             {powerPage === "languages" && <LanguageSettings value={draft} onChange={change} />}
             {powerPage === "local" && <LocalInventorySettings value={draft} onChange={change} />}
@@ -873,7 +921,6 @@ export default function SettingsPage() {
                 <AccountSettings
                   shop={d.accountShop}
                   feedUrl={d.feedUrl}
-                  onCopyFeedUrl={copyFeedUrl}
                   google={
                     d.google && {
                       configured: d.google.configured,
@@ -928,7 +975,9 @@ export default function SettingsPage() {
                 feedUrl={d.feedUrl}
                 currency={d.currency}
                 settings={draft}
-                onCopyFeedUrl={copyFeedUrl}
+                markets={d.markets}
+                connecting={connectingMarkets}
+                onConnect={connectMarkets}
               />
             )}
             {page === "sync" && (

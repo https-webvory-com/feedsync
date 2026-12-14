@@ -3,7 +3,7 @@ import { metafieldText, type MetafieldMapping, type MetafieldSource, type Shopif
 
 export type { MetafieldSource } from "./feed";
 
-type AdminClient = {
+export type AdminClient = {
   graphql: (query: string, opts?: { variables?: Record<string, unknown> }) => Promise<Response>;
 };
 
@@ -177,7 +177,7 @@ interface GraphqlResponse<T> {
   errors?: unknown;
 }
 
-async function runQuery<T>(admin: AdminClient, query: string, variables?: Record<string, unknown>): Promise<T> {
+export async function runQuery<T>(admin: AdminClient, query: string, variables?: Record<string, unknown>): Promise<T> {
   const res = await admin.graphql(query, variables ? { variables } : undefined);
   const json = (await res.json()) as GraphqlResponse<T>;
   if (json.errors || !json.data) {
@@ -296,7 +296,7 @@ const wait = (ms: number, signal?: AbortSignal) =>
   });
 
 /** Starts a Bulk Operation and waits for it; returns the JSONL URL (null when nothing matched). */
-async function runBulk(
+export async function runBulk(
   admin: AdminClient,
   query: string,
   signal?: AbortSignal,
@@ -327,7 +327,7 @@ async function runBulk(
   }
 }
 
-async function download(url: string, signal?: AbortSignal) {
+export async function download(url: string, signal?: AbortSignal) {
   const res = await fetch(url, { signal });
   if (!res.ok || !res.body) throw new Error(`bulk download failed (${res.status})`);
   return readLines(res.body);

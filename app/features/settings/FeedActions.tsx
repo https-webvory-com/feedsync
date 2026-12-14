@@ -76,7 +76,7 @@ export function FeedActions(p: FeedActionsProps) {
         description={
           changes === 0
             ? "Nothing to reset. Excluded products and feed rules would be cleared here."
-            : `Brings back ${p.excludedCount.toLocaleString()} excluded products and removes ${p.rulesCount} feed rules.`
+            : `Brings back ${p.excludedCount.toLocaleString("en-US")} excluded products and removes ${p.rulesCount} feed rules.`
         }
         action={
           <s-button
@@ -133,7 +133,7 @@ export function FeedActions(p: FeedActionsProps) {
 
       <s-modal id={RESET_MODAL_ID} heading="Reset product changes?">
         <s-paragraph>
-          {p.excludedCount.toLocaleString()} excluded products go back into the feed and {p.rulesCount} feed rules are
+          {p.excludedCount.toLocaleString("en-US")} excluded products go back into the feed and {p.rulesCount} feed rules are
           removed. This cannot be undone.
         </s-paragraph>
         <s-button

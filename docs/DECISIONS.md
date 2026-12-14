@@ -166,3 +166,15 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Owner stores via FREE_SHOPS env, not code.** Store domains stay out of the repo and can
   change without a deploy of code.
 - **2026-12-14 — Limits are enforced on the server (sync, saves, feed URLs), the UI only explains them.**
+- **2026-12-14 — Markets and orders access are optional, one button each.** Merchants who don't need
+  them never see a bigger permission list at install; review sees a clear reason for each scope.
+- **2026-12-14 — Local prices from Shopify (`contextualPricing`), not our own exchange rates.** The feed
+  price must match the store page exactly, including Markets rounding and fixed prices. Capped at 10
+  countries per sync to keep the Bulk Operation small. A local price always goes with the market's URL.
+- **2026-12-14 — Sales keep totals only (SalesSnapshot), last 60 days.** Enough for the insights, no
+  customer data to protect, and no `read_all_orders` request. Feed attribution is `srsltid` + feed UTM
+  tags + shopping medium: what Shopify records, without Google sign-in.
+- **2026-12-14 — Copy confirms on the button, not with a toast.** The owner asked for it; the
+  confirmation appears where the merchant is looking.
+- **2026-12-14 — One fixed display locale (en-US) for numbers and dates.** The admin UI is English, and
+  server and browser must render the same text or React re-renders the whole page on load. Enforced by lint.

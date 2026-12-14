@@ -39,8 +39,8 @@ export function computeAlerts(input: {
       out.push({
         key: `blocked:${last.day}`,
         tone: "critical",
-        title: `${rise.toLocaleString()} more variants are blocked`,
-        body: `Blocked went from ${prev.blocked.toLocaleString()} on ${fmt(prev.day)} to ${last.blocked.toLocaleString()}. Google rejects these.`,
+        title: `${rise.toLocaleString("en-US")} more variants are blocked`,
+        body: `Blocked went from ${prev.blocked.toLocaleString("en-US")} on ${fmt(prev.day)} to ${last.blocked.toLocaleString("en-US")}. Google rejects these.`,
         action: { label: "Review blocked", to: "/app/products?view=blocked" },
       });
     }

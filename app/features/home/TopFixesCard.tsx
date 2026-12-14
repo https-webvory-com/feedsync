@@ -29,7 +29,7 @@ export function TopFixesCard({ issues, itemCount }: TopFixesCardProps) {
                     <Meter percent={percent} tone={error ? "critical" : "warning"} />
                   </span>
                   <span className="fs-row__meta">
-                    {issue.count.toLocaleString()} variants · {percent}%
+                    {issue.count.toLocaleString("en-US")} variants · {percent}%
                   </span>
                   <span className="fs-row__chevron">
                     <s-icon type="chevron-right" />

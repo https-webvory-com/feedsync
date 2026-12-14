@@ -50,6 +50,7 @@ model Feed {
   itemsGz          Bytes? // gzip JSON of CachedFeedItem[] (admin screens read this)
   xmlGz            Bytes? // gzip XML served to Google between regenerations
   overridesGz      Bytes? // gzip JSON of imported values per feed item id (Power tools > Import)
+  localPricesGz    Bytes? // gzip JSON of local prices per country per feed item id (Shopify Markets, optional read_markets)
   syncStatus       String    @default("idle") // idle | syncing | failed
   syncError        String?
   syncStartedAt    DateTime?
@@ -117,4 +118,12 @@ model GoogleOAuthState {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// Analytics > Sales (optional read_orders): totals per day and per variant for the last 60 days.
+// No customer data is stored: no names, emails, addresses or order numbers.
+model SalesSnapshot {
+  shop      String   @id
+  dataJson  String // SalesData (lib/sales.server.ts)
+  fetchedAt DateTime @default(now())
 }

@@ -2,6 +2,7 @@ import { BrandButton, showModal } from "../../components/BrandButton";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import { Dropdown } from "../../components/Dropdown";
 import { SettingsCard } from "./SettingsCard";
+import { CopyButton } from "../../components/CopyButton";
 
 export interface AccountShop {
   name: string;
@@ -41,7 +42,6 @@ export interface GoogleMerchantState {
 export interface AccountSettingsProps {
   shop: AccountShop | null;
   feedUrl: string;
-  onCopyFeedUrl: () => void;
   google?: GoogleMerchantState | null;
   /** Google Ads sign-in comes later. */
   adsUser?: GoogleUser | null;
@@ -56,7 +56,7 @@ const initials = (name: string) =>
     .join("");
 
 /** Settings > Account: the store, Google accounts and the feed URL. */
-export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, google = null, adsUser = null }: AccountSettingsProps) {
+export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }: AccountSettingsProps) {
   const conn = google?.connection ?? null;
   const merchantUser: GoogleUser | null = conn ? { name: conn.name, email: conn.email, photo: conn.picture ?? undefined } : null;
   return (
@@ -127,9 +127,7 @@ export function AccountSettings({ shop, feedUrl, onCopyFeedUrl, google = null, a
       >
         <code className="fs-code">{feedUrl}</code>
         <s-stack direction="inline" gap="small">
-          <s-button icon="clipboard" onClick={onCopyFeedUrl}>
-            Copy feed URL
-          </s-button>
+          <CopyButton text={feedUrl} label="Copy feed URL" />
           <s-button icon="external" href="https://merchants.google.com/" target="_blank">
             Open Merchant Center
           </s-button>

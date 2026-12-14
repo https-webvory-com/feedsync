@@ -73,7 +73,7 @@ export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; 
                   <Meter percent={percent} tone={tone} />
                 </span>
                 <span className="fs-row__meta">
-                  {issue.count.toLocaleString()} · {percent}%
+                  {issue.count.toLocaleString("en-US")} · {percent}%
                 </span>
                 <span className="fs-row__chevron">
                   <s-icon type="chevron-right" />

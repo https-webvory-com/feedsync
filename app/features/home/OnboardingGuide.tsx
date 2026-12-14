@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useAppBridge } from "@shopify/app-bridge-react";
 import { Meter } from "../../components/ui";
+import { CopyButton } from "../../components/CopyButton";
 
 export type GuideStepId = "sync" | "fix" | "google" | "settings" | "channels";
 
@@ -28,26 +28,16 @@ const ORDER: GuideStepId[] = ["sync", "fix", "google", "settings", "channels"];
  * a chip opens that step's details underneath, so Home's own content stays near the top.
  */
 export function OnboardingGuide(p: OnboardingGuideProps) {
-  const shopify = useAppBridge();
   const next = ORDER.find((s) => !p.done[s]) ?? null;
   const [open, setOpen] = useState<GuideStepId | null>(null);
   const doneCount = ORDER.filter((s) => p.done[s]).length;
   const allDone = doneCount === ORDER.length;
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(p.feedUrl);
-      shopify.toast.show("Feed URL copied");
-    } catch {
-      shopify.toast.show("Couldn't copy. Select the URL and copy it manually.", { isError: true });
-    }
-  };
-
   const steps: Record<GuideStepId, { title: string; short: string; doneText: string; body: ReactNode; optional?: boolean }> = {
     sync: {
       title: "Bring in your products",
       short: "Sync products",
-      doneText: `${p.itemCount.toLocaleString()} variants synced from Shopify`,
+      doneText: `${p.itemCount.toLocaleString("en-US")} variants synced from Shopify`,
       body: (
         <>
           <s-text color="subdued">FeedSync reads every active product and turns each variant into a Google listing.</s-text>
@@ -66,7 +56,7 @@ export function OnboardingGuide(p: OnboardingGuideProps) {
       body: (
         <>
           <s-text color="subdued">
-            {p.blocked.toLocaleString()} variants have errors Google rejects, like a missing image or price. Each fix puts a
+            {p.blocked.toLocaleString("en-US")} variants have errors Google rejects, like a missing image or price. Each fix puts a
             product back in front of shoppers.
           </s-text>
           <span className="fs-ob-actions">
@@ -90,9 +80,7 @@ export function OnboardingGuide(p: OnboardingGuideProps) {
           </ol>
           <code className="fs-ch-url__code">{p.feedUrl}</code>
           <span className="fs-ob-actions">
-            <s-button variant="primary" icon="clipboard" onClick={copy}>
-              Copy feed URL
-            </s-button>
+            <CopyButton text={p.feedUrl} label="Copy feed URL" variant="primary" />
             <s-button icon="external" href="https://merchants.google.com" target="_blank">
               Open Merchant Center
             </s-button>
@@ -152,7 +140,7 @@ export function OnboardingGuide(p: OnboardingGuideProps) {
     ),
     fix: (
       <s-button variant="primary" href="/app/products?view=blocked">
-        {`Fix ${p.blocked.toLocaleString()} blocked`}
+        {`Fix ${p.blocked.toLocaleString("en-US")} blocked`}
       </s-button>
     ),
     google: (

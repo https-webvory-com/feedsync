@@ -1,10 +1,10 @@
-import { useAppBridge } from "@shopify/app-bridge-react";
 import { COLUMN_FIELDS, MAX_COLUMNS, cleanColumnName, type ChannelGroupIdFormat, type ChannelItemIdFormat, type ChannelSettings, type ChannelUtm, type CustomColumn } from "../../lib/feed/channels";
 import { arrowNav } from "../../components/a11y";
 import type { Tone } from "../../components/ui";
 import { Dropdown } from "../../components/Dropdown";
 import { CountryFlag } from "../settings/CountryFlag";
 import { countryName } from "../settings/locales";
+import { CopyButton } from "../../components/CopyButton";
 
 /** Channels with a self-hosted logo in /public/logos (Simple Icons, CC0; see LICENSE.txt there). */
 const LOGOS = new Set(["google", "meta", "pinterest", "tiktok", "snapchat", "x"]);
@@ -47,15 +47,6 @@ export interface FeedUrlRow {
 
 /** One row per country: flag, URL, copy and download. */
 export function FeedUrlList({ rows, disabled }: { rows: FeedUrlRow[]; disabled?: boolean }) {
-  const shopify = useAppBridge();
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      shopify.toast.show("Feed URL copied");
-    } catch {
-      shopify.toast.show("Couldn't copy. Select the URL and copy it manually.", { isError: true });
-    }
-  };
   return (
     <div className="fs-list">
       {rows.map((r) => (
@@ -66,9 +57,7 @@ export function FeedUrlList({ rows, disabled }: { rows: FeedUrlRow[]; disabled?:
             <code className="fs-ch-url__code">{disabled ? "Turn the feed on to get its URL" : r.url}</code>
           </span>
           <s-stack direction="inline" gap="small-200">
-            <s-button icon="clipboard" disabled={disabled} onClick={() => copy(r.url)}>
-              Copy
-            </s-button>
+            <CopyButton text={r.url} disabled={disabled} accessibilityLabel={`Copy the ${countryName(r.country)} feed URL`} />
             <s-button
               icon="download"
               variant="tertiary"

@@ -35,7 +35,7 @@ export function CoverageCard({ insights }: { insights: FeedInsights }) {
               </span>
               <span className={`fs-an-cov__pct fs-tone-${tone}`}>{c.percent}%</span>
               <span className="fs-an-cov__miss">
-                {c.missing ? `${c.missing.toLocaleString()} missing` : "Complete"}
+                {c.missing ? `${c.missing.toLocaleString("en-US")} missing` : "Complete"}
               </span>
             </>
           );
@@ -44,7 +44,7 @@ export function CoverageCard({ insights }: { insights: FeedInsights }) {
               key={c.key}
               to={`/app/products?issue=${c.issue}`}
               className="fs-row fs-an-cov"
-              title={`${c.missing.toLocaleString()} variants have no ${c.label.toLowerCase()}`}
+              title={`${c.missing.toLocaleString("en-US")} variants have no ${c.label.toLowerCase()}`}
             >
               {body}
               <span className="fs-row__chevron">
@@ -84,7 +84,7 @@ export function PriceStockCard({ insights }: { insights: FeedInsights }) {
             <s-text type="strong">Prices and stock</s-text>
             <span className="fs-an-card__sub">
               {insights.medianPrice !== null
-                ? `Typical price ${insights.medianPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${currency}`
+                ? `Typical price ${insights.medianPrice.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency}`
                 : "No prices yet"}
             </span>
           </span>
@@ -100,7 +100,7 @@ export function PriceStockCard({ insights }: { insights: FeedInsights }) {
                 <strong>
                   {shown.label} {currency}
                 </strong>{" "}
-                · {shown.count.toLocaleString()} variants · {pct(shown.count)}%
+                · {shown.count.toLocaleString("en-US")} variants · {pct(shown.count)}%
               </>
             )}
           </div>
@@ -110,7 +110,7 @@ export function PriceStockCard({ insights }: { insights: FeedInsights }) {
                 key={b.label}
                 type="button"
                 className={`fs-an-hist__col${active === i || (active === null && b === busiest) ? " is-active" : ""}`}
-                aria-label={`${b.label} ${currency}: ${b.count.toLocaleString()} variants`}
+                aria-label={`${b.label} ${currency}: ${b.count.toLocaleString("en-US")} variants`}
                 onMouseEnter={() => setActive(i)}
                 onMouseLeave={() => setActive(null)}
                 onFocus={() => setActive(i)}
@@ -141,7 +141,7 @@ export function PriceStockCard({ insights }: { insights: FeedInsights }) {
         <span className="fs-an-fact">
           <IconTile icon="discount" tone="magic" />
           <span>
-            <strong>{sale.count.toLocaleString()}</strong> on sale
+            <strong>{sale.count.toLocaleString("en-US")}</strong> on sale
             {sale.count > 0 && <span className="fs-an-fact__sub"> · {sale.avgDiscount}% off on average</span>}
           </span>
         </span>
@@ -162,7 +162,7 @@ export function BrandsCard({ insights }: { insights: FeedInsights }) {
           <span>
             <s-text type="strong">Brands</s-text>
             <span className="fs-an-card__sub">
-              {brandCount.toLocaleString()} {brandCount === 1 ? "brand" : "brands"} in your feed
+              {brandCount.toLocaleString("en-US")} {brandCount === 1 ? "brand" : "brands"} in your feed
             </span>
           </span>
         </span>
@@ -180,7 +180,7 @@ export function BrandsCard({ insights }: { insights: FeedInsights }) {
                 <Meter percent={(b.count / max) * 100} tone="info" />
               </span>
               <span className="fs-an-brand__count">
-                {b.count.toLocaleString()} · {total ? Math.round((b.count / total) * 100) : 0}%
+                {b.count.toLocaleString("en-US")} · {total ? Math.round((b.count / total) * 100) : 0}%
               </span>
             </div>
           ))}
@@ -188,7 +188,7 @@ export function BrandsCard({ insights }: { insights: FeedInsights }) {
       )}
       {noBrand > 0 && (
         <Link to="/app/products?issue=missing_brand" className="fs-an-link">
-          {noBrand.toLocaleString()} variants have no brand
+          {noBrand.toLocaleString("en-US")} variants have no brand
           <s-icon type="chevron-right" />
         </Link>
       )}

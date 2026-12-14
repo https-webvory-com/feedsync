@@ -12,7 +12,7 @@ const SERIES = [
 ] as const;
 
 const fmtDay = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 function Delta({ now, then, suffix = "", invert = false }: { now: number; then: number; suffix?: string; invert?: boolean }) {
   const d = now - then;
@@ -21,7 +21,7 @@ function Delta({ now, then, suffix = "", invert = false }: { now: number; then: 
   return (
     <span className={`fs-hh-delta ${good ? "is-good" : "is-bad"}`}>
       {d > 0 ? "+" : "−"}
-      {Math.abs(d).toLocaleString()}
+      {Math.abs(d).toLocaleString("en-US")}
       {suffix}
     </span>
   );
@@ -83,7 +83,7 @@ export function HealthHistoryCard({ history }: { history: HealthPoint[] }) {
               Score <strong>{last.score}</strong> {points.length > 1 && <Delta now={last.score} then={first.score} />}
             </span>
             <span>
-              Blocked <strong>{last.blocked.toLocaleString()}</strong>{" "}
+              Blocked <strong>{last.blocked.toLocaleString("en-US")}</strong>{" "}
               {points.length > 1 && <Delta now={last.blocked} then={first.blocked} invert />}
             </span>
           </div>
@@ -154,7 +154,7 @@ export function HealthHistoryCard({ history }: { history: HealthPoint[] }) {
                 <strong>{fmtDay(shown.day)}</strong>
                 <span>Ready {shown.readyPercent}%</span>
                 <span>Score {shown.score}</span>
-                <span>Blocked {shown.blocked.toLocaleString()}</span>
+                <span>Blocked {shown.blocked.toLocaleString("en-US")}</span>
               </div>
             )}
           </div>

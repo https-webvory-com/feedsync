@@ -34,7 +34,7 @@ export function PlanStrip(p: PlanStripProps) {
             {owner
               ? "Your own store: every feature, never charged."
               : capped
-                ? `Only the first ${p.productLimit!.toLocaleString()} products go to Google on this plan.`
+                ? `Only the first ${p.productLimit!.toLocaleString("en-US")} products go to Google on this plan.`
                 : free
                   ? "Upgrade for more products, countries and marketplaces."
                   : "Billed by Shopify. Change or cancel any time."}
@@ -55,8 +55,8 @@ export function PlanStrip(p: PlanStripProps) {
                 <span>
                   Products{" "}
                   <strong>
-                    {p.products.toLocaleString()}
-                    {p.productLimit !== null && ` / ${p.productLimit.toLocaleString()}`}
+                    {p.products.toLocaleString("en-US")}
+                    {p.productLimit !== null && ` / ${p.productLimit.toLocaleString("en-US")}`}
                   </strong>
                 </span>
                 {p.productLimit !== null && (

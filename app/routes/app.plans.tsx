@@ -46,7 +46,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return startSubscription(session.shop, billing, admin, plan, period);
 };
 
-const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n.toLocaleString()}`;
+const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n.toLocaleString("en-US")}`;
 
 export default function PlansPage() {
   const d = useLoaderData<typeof loader>();
@@ -76,13 +76,13 @@ export default function PlansPage() {
               <span className="fs-plan-now__name">{PLANS[d.current].name}</span>
               {d.current !== "free" && d.renewsAt && (
                 <s-text color="subdued">
-                  {d.period === "yearly" ? "Yearly" : "Monthly"} · renews {new Date(d.renewsAt).toLocaleDateString()}
+                  {d.period === "yearly" ? "Yearly" : "Monthly"} · renews {new Date(d.renewsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                 </s-text>
               )}
             </span>
             <span className="fs-plan-usage">
               <span>
-                <strong>{d.usage.products.toLocaleString()}</strong> products
+                <strong>{d.usage.products.toLocaleString("en-US")}</strong> products
               </span>
               <span>
                 <strong>{d.usage.marketplaces}</strong> marketplaces on

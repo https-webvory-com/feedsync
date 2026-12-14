@@ -35,12 +35,25 @@ import {
   type Overrides,
   type GoogleItem,
   type FeedIssue,
+  type ShopifyProduct,
 } from "./feed";
 import { healthOf, recordHealth } from "./history.server";
 import { planOf } from "./billing.server";
 import { cheapestPlanWith, effectiveRefresh, upgradeMessage } from "./plans";
 import { errorSummary, gunzipChunks, gunzipJson, gzipChunks, gzipJson, gzipStream } from "./gzip.server";
 import { fetchGrantedScopes, fetchProductById, fetchProductSample, fetchProducts, fetchShopInfo } from "./products.server";
+import {
+  LOCAL_PRICE_MAX_COUNTRIES,
+  fetchCountryMarkets,
+  fetchLocalVariantPrices,
+  localCountriesWanted,
+  marketRoot,
+  marketsGranted,
+  packLocalPrices,
+  priceText,
+  type LocalCountry,
+  type LocalPrices,
+} from "./markets.server";
 
 export type { CachedFeedItem, CachedIssueSummary } from "./feed";
 
@@ -193,10 +206,11 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   if (!limits.integrations) settings.integrations = DEFAULT_INTEGRATIONS;
   if (limits.countries !== null) settings.targetCountries = settings.targetCountries.slice(0, limits.countries);
   // Metaobject values need an optional scope; without it, read the metafield's own value.
+  // Optional scopes the store has granted (metaobjects, Shopify Markets).
+  const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
   let mappings = settings.mappings;
-  if (mappings.some((m) => m.metaobjectField)) {
-    const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
-    if (!granted.includes("read_metaobjects")) mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
+  if (mappings.some((m) => m.metaobjectField) && !granted.includes("read_metaobjects")) {
+    mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
   }
   const [info, { products: allProducts, truncated }] = await Promise.all([
     fetchShopInfo(admin),
@@ -265,6 +279,12 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   }
   const stats = summarize(compactItems);
   signal.throwIfAborted();
+  // Shopify Markets (optional): each country's local price and store URL.
+  let localPrices: LocalPrices | null = null;
+  if (marketsGranted(granted) && localCountriesWanted(settings).length) {
+    step(88, "Reading local prices from Shopify Markets");
+    localPrices = await buildLocalPrices(admin, settings, info, products, result.items, keptAt, feedItems, signal);
+  }
   step(92, "Saving your feed");
   // Paused: admin screens refresh, but Google keeps the frozen copy (if there is one).
   const keepFrozen = settings.paused && (await hasStoredXml(feed.id));
@@ -285,7 +305,7 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
       lastIssuesJson: JSON.stringify(stats.issues),
       lastGeneratedAt: generatedAt,
       itemsGz: gzipJson(compactItems),
-      ...(xmlGz ? { xmlGz } : {}),
+      ...(xmlGz ? { xmlGz, localPricesGz: packLocalPrices(localPrices) } : {}),
       lastTruncated: truncated,
       // A product change that arrived while we were reading products isn't in this feed yet.
       isStale: (lastChange.get(shop) ?? 0) > startedAt,
@@ -295,6 +315,57 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
   rememberItems(shop, generatedAt.getTime(), compactItems);
   // Feed health over time (Analytics chart, Home alerts). A failure here never fails the sync.
   await recordHealth(shop, healthOf(compactItems)).catch((err) => console.warn(`[feed] health history: ${errorSummary(err)}`));
+}
+
+/**
+ * Local price and market URL per target country (Shopify Markets). Only variants still at their
+ * Shopify price get a local price: a price set by a rule, an edit or an import stays as it is.
+ * A failure here leaves every country on the store price; it never fails the sync.
+ */
+async function buildLocalPrices(
+  admin: Admin,
+  settings: FeedSettings,
+  info: { domain: string; currency: string },
+  products: ShopifyProduct[],
+  items: GoogleItem[],
+  keptAt: number[],
+  feedItems: GoogleItem[],
+  signal: AbortSignal,
+): Promise<LocalPrices | null> {
+  try {
+    const base = `https://${info.domain}`;
+    const markets = await fetchCountryMarkets(admin, localCountriesWanted(settings));
+    const priced = markets
+      .filter((m) => m.currency && m.currency !== info.currency)
+      .map((m) => m.country)
+      .slice(0, LOCAL_PRICE_MAX_COUNTRIES);
+    const prices = await fetchLocalVariantPrices(admin, priced, signal);
+    const variants = new Map(products.flatMap((p) => p.variants.map((v) => [lastId(v.id), v] as const)));
+    const countries: LocalPrices["countries"] = {};
+    for (const m of markets) {
+      const root = marketRoot(m.url, base);
+      const isPriced = priced.includes(m.country);
+      if (!isPriced && !root) continue;
+      const out: LocalCountry = { currency: isPriced ? m.currency : info.currency, root, items: {} };
+      if (isPriced) {
+        feedItems.forEach((final, k) => {
+          const v = variants.get(items[keptAt[k]].id);
+          if (!v) return;
+          const [p, sale] = priceText(v.price, v.compareAtPrice, info.currency);
+          if (final.price !== p || final.sale_price !== sale) return;
+          const local = prices.get(v.id)?.[m.country];
+          if (!local?.price || local.price.currencyCode !== m.currency) return;
+          out.items[final.id] = priceText(local.price.amount, local.compareAtPrice?.amount, local.price.currencyCode);
+        });
+      }
+      countries[m.country] = out;
+    }
+    return { base, countries };
+  } catch (err) {
+    if (signal.aborted) throw err;
+    console.warn(`[feed] local prices: ${errorSummary(err)}`);
+    return null;
+  }
 }
 
 /**
@@ -449,6 +520,7 @@ export async function deleteShopData(shop: string) {
     db.feedActivity.deleteMany({ where: { shop } }),
     db.savedView.deleteMany({ where: { shop } }),
     db.feedback.deleteMany({ where: { shop } }),
+    db.salesSnapshot.deleteMany({ where: { shop } }),
     db.feed.deleteMany({ where: { shop } }),
     db.session.deleteMany({ where: { shop } }),
   ]);
@@ -944,10 +1016,11 @@ export async function exportFeedCsv(shop: string) {
 export async function getProductDetail(admin: Admin, shop: string, productId: string) {
   const feed = await getOrCreateFeed(shop);
   const settings = parseFeedSettings(feed.settingsJson);
+  // Optional scopes the store has granted (metaobjects, Shopify Markets).
+  const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
   let mappings = settings.mappings;
-  if (mappings.some((m) => m.metaobjectField)) {
-    const granted = await fetchGrantedScopes(admin).catch(() => [] as string[]);
-    if (!granted.includes("read_metaobjects")) mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
+  if (mappings.some((m) => m.metaobjectField) && !granted.includes("read_metaobjects")) {
+    mappings = mappings.map((m) => ({ ...m, metaobjectField: undefined }));
   }
   const [info, product] = await Promise.all([fetchShopInfo(admin), fetchProductById(admin, productId, mappings)]);
   if (!product) return null;
