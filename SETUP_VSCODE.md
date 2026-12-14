@@ -22,10 +22,18 @@ npm install
 ```
 
 ## Step 4: Database banao
+App ab **Postgres** use karti hai. Docker Desktop chalu karke:
+```powershell
+docker compose up -d
+```
+Phir `.env` me ye line daalo:
+```
+DATABASE_URL=postgresql://feedsync:feedsync@localhost:5432/feedsync
+```
+Phir tables banao:
 ```powershell
 npx prisma migrate deploy
 ```
-Isse `prisma/dev.sqlite` file ban jayegi. Ye local database hai, use git me commit mat karna.
 
 ## Step 5: Shopify me login aur app chalao
 ```powershell

@@ -1,6 +1,6 @@
 # FeedSync — Shopify Google Feed App
 
-FeedSync is an embedded Shopify app built with **React Router v7**, **Prisma (SQLite)**, **Shopify App Bridge**, and **Polaris Web Components (`<s-*>`)**. It transforms Shopify products/variants into a Google Merchant Center XML/TSV feed, scores feed health (0–100), and lets merchants filter products and apply optimization rules.
+FeedSync is an embedded Shopify app built with **React Router v7**, **Prisma (Postgres)**, **Shopify App Bridge**, and **Polaris Web Components (`<s-*>`)**. It transforms Shopify products/variants into a Google Merchant Center XML/TSV feed, scores feed health (0–100), and lets merchants filter products and apply optimization rules.
 
 > **For future sessions:** Start with [`docs/START_HERE.md`](./START_HERE.md). It links every other doc.
 

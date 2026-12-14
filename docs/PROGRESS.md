@@ -984,3 +984,14 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   email come from `COMPANY_NAME` and `SUPPORT_EMAIL` (`.env.example`); without an email it points to the App Store listing.
 - Landing page `/` no longer has the Shopify template text; real FeedSync copy and a privacy link.
 - Verified: typecheck, lint, build, `/privacy` and `/` return 200 on the built server.
+
+## 57. Postgres instead of SQLite (2026-12-14)
+- `prisma/schema.prisma`: `provider = "postgresql"`, `url = env("DATABASE_URL")`.
+- The 10 SQLite migrations are replaced by one Postgres baseline, `20261214120000_init` (all 8 tables). No live
+  merchant data existed, so nothing was migrated; the old dev data stays in `prisma/dev.sqlite` (ignored, unused).
+- Local dev: `docker-compose.yml` runs Postgres 16 (`docker compose up -d`), with
+  `DATABASE_URL=postgresql://feedsync:feedsync@localhost:5432/feedsync` (`.env.example`, SETUP_VSCODE.md).
+- Live: set the real `DATABASE_URL` in the server's `.env`; `npm run setup` (`prisma migrate deploy`) creates the tables.
+- Verified: `prisma validate`, `prisma generate`, typecheck, lint, 194 tests, build.
+- Not verified yet: the migration on a real Postgres (Docker Desktop was not running). First run is on the server,
+  or locally once Docker is up.

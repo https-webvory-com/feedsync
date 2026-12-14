@@ -45,7 +45,8 @@ Picked from the "extra ideas" in FEATURE_RESEARCH.md.
 
 ## Phase 4 — Go live ⬜
 - ⬜ Hosting with a persistent server (Fly.io, Render, Railway or Google Cloud Run)
-- ⬜ Postgres instead of SQLite; move large JSON snapshots to proper tables
+- ✅ Postgres instead of SQLite (2026-12-14)
+- ⬜ Move large JSON snapshots to proper tables
 - ⬜ Background jobs for feed generation; Bulk Operations API for large catalogs
 - ⬜ Error tracking and logs; uptime check on the public feed URL
 - ✅ Billing: Free / Grow / Advanced / Plus via Shopify Billing API, 14-day trials, owner stores free (2026-12-14)

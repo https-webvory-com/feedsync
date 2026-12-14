@@ -1,0 +1,15 @@
+# Local Postgres for development: `docker compose up -d`, then in .env:
+# DATABASE_URL=postgresql://feedsync:feedsync@localhost:5432/feedsync
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: feedsync
+      POSTGRES_PASSWORD: feedsync
+      POSTGRES_DB: feedsync
+    ports:
+      - "5432:5432"
+    volumes:
+      - feedsync-db:/var/lib/postgresql/data
+volumes:
+  feedsync-db:

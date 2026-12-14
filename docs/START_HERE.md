@@ -51,7 +51,7 @@ and rules, all without leaving the Shopify admin.
 ## Tech stack
 
 React Router v7 · Shopify App Bridge · Polaris web components (`<s-*>`) · Prisma ·
-SQLite in dev (Postgres for production, see ROADMAP Phase 4) · Admin GraphQL API 2026-10.
+Postgres (local: `docker compose up -d`, then `DATABASE_URL` in `.env`) · Admin GraphQL API 2026-10.
 
 ## Commands
 

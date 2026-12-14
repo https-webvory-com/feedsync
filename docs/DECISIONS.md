@@ -188,3 +188,6 @@ Newest first. Each entry: date, decision, why.
   buttons. One constant (`GOOGLE_CONNECT_ENABLED`) hides every entry point and keeps the code for later.
 - **2026-12-14 — Privacy policy served by the app at `/privacy`.** One place to edit, always matches the app's
   real data use. Contact details come from env vars so no made-up address is ever published.
+- **2026-12-14 — Postgres for dev and live, one baseline migration.** SQLite migrations do not run on Postgres,
+  and there was no live data to keep, so history was replaced by a single `init` migration. Dev uses the same
+  database engine as live (Docker) so a query that works locally works on the server.
