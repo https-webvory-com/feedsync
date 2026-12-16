@@ -1011,3 +1011,31 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   `SERVER_SSH_KEY` (+ optional `SERVER_RESTART_CMD`), `appleboy/ssh-action@v1.2.2`, a "verify only" manual run,
   and the release is refused unless the server's clean `main` fast-forwards to the exact verified commit.
   App folder `/root/feedsync`. Verify still runs the migrations on Postgres 16, tests and lint.
+
+## 59. Live check + system design page (2026-12-15)
+- Live site `feedsync.webvory.com` answers 200 but serves the old template build (`/privacy` 404).
+  Cause: Deploy run #5 `deploy` job failed with "missing server host". The repo has `DEPLOY_HOST`,
+  `DEPLOY_USER`, `DEPLOY_PATH` but the workflow reads `SERVER_HOST`, `SERVER_USER`, `SERVER_SSH_KEY`,
+  and no SSH key secret exists. Verify job passes (194 tests). Fix: add the three `SERVER_*` secrets, re-run.
+- System design page for the owner and team (Hinglish): architecture drawing, product journey, feed engine,
+  deploy pipeline, DB tables, webhooks: https://claude.ai/artifact/Lhvb2x5rj3Dpu7QDr3qr17 (private to owner).
+
+## 60. Go-live check after Google approval (2026-12-16)
+- Owner: Google approval received. Live site `feedsync.webvory.com` now answers 502 on `/` and `/privacy`
+  (was 200 with the old build on 2026-12-15): the app process on the server is down.
+- Correction: the auto deploy has NOT reached the server. Server checkout is `3ff9b85` and its `origin/main` ref is
+  also `3ff9b85`, so the `da99e8a` deploy never ran its `git fetch` there (SSH step failed: `SERVER_*` secrets
+  likely missing). `/privacy` works because `3ff9b85` was pulled by hand. Server also has a hand edit in
+  `package.json` (`allowScripts`), which the deploy's clean-checkout check would refuse.
+- Real cause of the 502s: server `.env` `DATABASE_URL` was the template (`user@host`), then a password with `@#`;
+  the app crash-loops under systemd `feedsync.service` (port 3040, not pm2). Fix in progress with the owner.
+  But about 1 in 3 requests answer 502 from nginx, steadily, even with no deploy running. Likely nginx
+  `proxy_pass http://localhost:<port>` hitting IPv6 `::1` while the app listens on IPv4 only, or a second
+  dead upstream / crashing pm2 instance. Needs a look on the server (`nginx -T`, `pm2 list`, `ss -ltnp`).
+  The privacy page shows "App Store listing" for contact: `SUPPORT_EMAIL` (and likely `COMPANY_NAME`) not set in the server `.env`.
+- Still open before App Store submission: working deploy (`SERVER_*` secrets), server `.env`, protected
+  customer data request, App Store listing + screencast, then turn on `GOOGLE_CONNECT_ENABLED` and test Google sign-in live.
+- App connected to the live domain: `shopify.app.toml` `application_url = https://feedsync.webvory.com`, redirect
+  URLs `/auth/callback`, `/auth/shopify/callback`, `/api/auth/callback`. Released to Shopify as version `feedsync-5`
+  (rollback: `shopify app release --version=feedsync-4`). Live `/` and `/auth/login` answer 200.
+- Install on a dev store is a click in the browser by the owner (link in the session notes); not done yet.

@@ -2,7 +2,7 @@
 
 client_id = "008d9583b91a88db820132a872542512"
 name = "feedsync"
-application_url = "https://example.com"
+application_url = "https://feedsync.webvory.com"
 embedded = true
 
 [webhooks]
@@ -42,7 +42,7 @@ scopes = "read_products"
 optional_scopes = [ "read_metaobjects", "read_metaobject_definitions", "read_markets", "read_orders", "read_translations", "read_locales" ]
 
 [auth]
-redirect_urls = [ "https://example.com/api/auth" ]
+redirect_urls = [ "https://feedsync.webvory.com/auth/callback", "https://feedsync.webvory.com/auth/shopify/callback", "https://feedsync.webvory.com/api/auth/callback" ]
 
 [build]
-automatically_update_urls_on_dev = true
+automatically_update_urls_on_dev = false

@@ -194,3 +194,6 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-14 — Deploy by GitHub Actions + SSH + a script in the repo, no Docker.** The server already runs the
   app from a git clone with its own `.env`. The deploy steps live in `scripts/deploy.sh`, so a manual deploy and
   the pipeline do exactly the same thing. Migrations are checked on a real Postgres before anything ships.
+- **2026-12-16 — `automatically_update_urls_on_dev = false`.** The app has one Shopify config, now pointing at the
+  live domain. With `true`, every `npm run dev` would swap the live URL for a tunnel and break installed stores.
+  For local work, use a separate dev app config (`shopify app config link`) later.
