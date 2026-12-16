@@ -1039,3 +1039,8 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   URLs `/auth/callback`, `/auth/shopify/callback`, `/api/auth/callback`. Released to Shopify as version `feedsync-5`
   (rollback: `shopify app release --version=feedsync-4`). Live `/` and `/auth/login` answer 200.
 - Install on a dev store is a click in the browser by the owner (link in the session notes); not done yet.
+- Deploy run for `4c1146d` (2026-12-16): verify passed; deploy failed at SSH with `ssh.ParsePrivateKey: ssh: no key found`.
+  `SERVER_HOST` is set (handshake reached); `SERVER_SSH_KEY` is empty or not a private key. Fix the secret, re-run.
+- Run for `e277152`: SSH works now; the server pulled, installed and built the new code, then stopped at
+  `prisma migrate deploy` with P1013 (DATABASE_URL password contains `@`/`#`). Only the server `.env` fix is left.
+- Server `.env` DATABASE_URL fixed (generated hex password, 127.0.0.1); migrations applied; site answers 200 steadily.
