@@ -1044,3 +1044,12 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
 - Run for `e277152`: SSH works now; the server pulled, installed and built the new code, then stopped at
   `prisma migrate deploy` with P1013 (DATABASE_URL password contains `@`/`#`). Only the server `.env` fix is left.
 - Server `.env` DATABASE_URL fixed (generated hex password, 127.0.0.1); migrations applied; site answers 200 steadily.
+- Installed on the dev store: Home shows "Building your Google feed". Fix: the progress total read "of 10,000"
+  because `productsCount` stops at 10,000 by default; now `limit: null` (real count). Verified: typecheck, lint, 194 tests.
+- Google connect check (2026-12-16): sign-in code is complete (Settings > Merchant Center card: pop-up OAuth,
+  `/google/callback` answers 200 on live, tokens AES-encrypted, Merchant API account list + pick). Not built:
+  Google Ads, product statuses, performance; their buttons open a "Coming soon" modal. Server `.env` blocks it:
+  `GOOGLE_CLIENT_ID` is only ".apps.googleusercontent.com"; client secret and token key were pasted in chat → rotate.
+- Settings > Account summary cards: Plan was hard-coded "Free / Early access" (owner stores showed Free); now the
+  real plan name. Merchant Center card shows only with `GOOGLE_CONNECT_ENABLED`, and reads the real connection.
+  Google Ads card removed (not built). Verified: typecheck, lint, 194 tests.

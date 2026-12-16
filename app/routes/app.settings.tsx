@@ -774,12 +774,20 @@ export default function SettingsPage() {
               onClick={() => go({ tab: "account" })}
               selected={accountPage === "account"}
             />
-            <StatCard label="Merchant Center" value="Not connected" icon="store-online" tone="info" onClick={() => go({ tab: "account" })} />
-            <StatCard label="Google Ads" value="Not connected" icon="chart-line" tone="magic" onClick={() => go({ tab: "account" })} />
+            {GOOGLE_CONNECT_ENABLED && (
+              <StatCard
+                label="Merchant Center"
+                value={d.google?.connection?.merchantName ?? (d.google?.connection ? "Signed in" : "Not connected")}
+                hint={d.google?.connection?.email}
+                icon="store-online"
+                tone="info"
+                onClick={() => go({ tab: "account" })}
+              />
+            )}
             <StatCard
               label="Plan"
-              value="Free"
-              hint="Early access"
+              value={d.plan.name}
+              hint={d.plan.id === "owner" ? "Every feature, no charge" : undefined}
               icon="credit-card"
               tone="warning"
               onClick={() => go({ tab: "account", page: "billing" })}

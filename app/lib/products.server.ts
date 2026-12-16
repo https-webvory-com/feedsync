@@ -251,7 +251,7 @@ async function countActiveProducts(admin: AdminClient): Promise<number> {
   const data = await runQuery<{ productsCount: { count: number } }>(
     admin,
     `#graphql
-    query FeedProductCount { productsCount(query: "status:active") { count } }`,
+    query FeedProductCount { productsCount(query: "status:active", limit: null) { count } }`,
   );
   return data.productsCount.count;
 }
