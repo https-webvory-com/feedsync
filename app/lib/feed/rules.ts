@@ -8,12 +8,28 @@ function getValue(item: GoogleItem, product: ShopifyProduct, field: string): str
   return Array.isArray(v) ? v.join(",") : (v ?? "");
 }
 
+/** "women, ladies" -> ["women", "ladies"] (lowercase, empty parts dropped). */
+export function wordList(value: string): string[] {
+  return value
+    .split(",")
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 function matches(c: Condition, item: GoogleItem, product: ShopifyProduct): boolean {
   const actual = getValue(item, product, c.field);
   const expected = c.value ?? "";
+  const a = actual.toLowerCase();
+  const e = expected.toLowerCase();
   switch (c.op) {
-    case "equals": return actual.toLowerCase() === expected.toLowerCase();
-    case "contains": return actual.toLowerCase().includes(expected.toLowerCase());
+    case "equals": return a === e;
+    case "not_equals": return a !== e;
+    case "contains": return a.includes(e);
+    case "not_contains": return !a.includes(e);
+    case "any_of": return wordList(expected).some((w) => a.includes(w));
+    case "none_of": return !wordList(expected).some((w) => a.includes(w));
+    case "starts_with": return a.startsWith(e);
+    case "ends_with": return a.endsWith(e);
     case "gt": return parseFloat(actual) > parseFloat(expected);
     case "lt": return parseFloat(actual) < parseFloat(expected);
     case "empty": return actual.trim() === "";
@@ -46,9 +62,14 @@ function join(a: string, b: string): string {
   return `${a.trimEnd()} ${b.trimStart()}`;
 }
 
-/** True when every condition of the rule matches this item (an empty condition list matches all). */
+/**
+ * True when the rule's conditions match this item: all of them ("all", the default) or at least one
+ * ("any"). An empty condition list matches every item.
+ */
 export function ruleMatches(rule: FeedRule, item: GoogleItem, product: ShopifyProduct): boolean {
-  return rule.conditions.every((c) => matches(c, item, product));
+  if (rule.conditions.length === 0) return true;
+  const test = (c: Condition) => matches(c, item, product);
+  return rule.match === "any" ? rule.conditions.some(test) : rule.conditions.every(test);
 }
 
 export function applyRules(items: GoogleItem[], product: ShopifyProduct, rules: FeedRule[]): GoogleItem[] {
@@ -57,11 +78,12 @@ export function applyRules(items: GoogleItem[], product: ShopifyProduct, rules: 
   return items.map((orig) => {
     const item = { ...orig };
     for (const rule of active) {
-      if (!rule.conditions.every((c) => matches(c, item, product))) continue;
+      if (!ruleMatches(rule, item, product)) continue;
       for (const a of rule.actions) {
         const current = String(item[a.field] ?? "");
         const value = fill(a.value, item);
         if (a.type === "set") item[a.field] = value.trim();
+        if (a.type === "fill" && !current.trim()) item[a.field] = value.trim();
         if (a.type === "prefix") item[a.field] = join(value, current);
         if (a.type === "suffix") item[a.field] = join(current, value);
         if (a.type === "template") item[a.field] = template(a.value, item);

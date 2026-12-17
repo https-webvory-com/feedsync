@@ -2,25 +2,29 @@ import { useState } from "react";
 import { Dropdown } from "../../components/Dropdown";
 import { arrowNav } from "../../components/a11y";
 import type { EditableField } from "../../lib/feed/editable";
+import { AGE_GROUPS, GENDERS, SIZE_SYSTEMS } from "../../lib/feed/apparel";
 
 export const EDIT_MODAL_ID = "edit-for-google-modal";
 
 type Kind = "text" | "long" | "choice";
-const FIELDS: { field: EditableField; label: string; kind: Kind; options?: string[]; help?: string; max?: number }[] = [
+export const EDIT_FIELDS: { field: EditableField; label: string; kind: Kind; options?: string[]; help?: string; max?: number }[] = [
   { field: "title", label: "Title", kind: "text", max: 150, help: "30–150 characters. Brand, type, color and size help it rank." },
   { field: "description", label: "Description", kind: "long", max: 5000 },
   { field: "brand", label: "Brand", kind: "text" },
   { field: "gtin", label: "GTIN (barcode)", kind: "text" },
   { field: "mpn", label: "MPN", kind: "text" },
+  { field: "identifier_exists", label: "Identifier exists", kind: "choice", options: ["yes", "no"], help: "No: own-brand or handmade, no GTIN or MPN." },
   { field: "google_product_category", label: "Google category", kind: "text", help: "A category ID like 2271, or a path like Apparel & Accessories > Clothing > Dresses." },
   { field: "product_type", label: "Product type", kind: "text" },
   { field: "condition", label: "Condition", kind: "choice", options: ["new", "refurbished", "used"] },
   { field: "color", label: "Color", kind: "text" },
-  { field: "size", label: "Size", kind: "text" },
+  { field: "size", label: "Size", kind: "text", help: "One size, like M or 12. Never N/A or a list." },
   { field: "material", label: "Material", kind: "text" },
   { field: "pattern", label: "Pattern", kind: "text" },
-  { field: "gender", label: "Gender", kind: "choice", options: ["female", "male", "unisex"] },
-  { field: "age_group", label: "Age group", kind: "choice", options: ["adult", "kids", "toddler", "infant", "newborn"] },
+  { field: "gender", label: "Gender", kind: "choice", options: [...GENDERS] },
+  { field: "age_group", label: "Age group", kind: "choice", options: [...AGE_GROUPS] },
+  { field: "size_system", label: "Size system", kind: "choice", options: [...SIZE_SYSTEMS] },
+  { field: "size_type", label: "Size type", kind: "text", help: "Up to two: regular, petite, plus, tall, big, maternity. Like petite,plus." },
   { field: "custom_label_0", label: "Custom label 0", kind: "text" },
   { field: "custom_label_1", label: "Custom label 1", kind: "text" },
   { field: "custom_label_2", label: "Custom label 2", kind: "text" },
@@ -28,7 +32,18 @@ const FIELDS: { field: EditableField; label: string; kind: Kind; options?: strin
   { field: "custom_label_4", label: "Custom label 4", kind: "text" },
 ];
 
-const FIELDS_SHOWN_FIRST: EditableField[] = ["title", "brand", "gtin", "google_product_category", "color", "size", "gender", "age_group"];
+const FIELDS_SHOWN_FIRST: EditableField[] = [
+  "title",
+  "brand",
+  "gtin",
+  "google_product_category",
+  "color",
+  "size",
+  "gender",
+  "age_group",
+  "size_system",
+  "size_type",
+];
 
 export interface EditVariant {
   itemId: string;
@@ -63,7 +78,7 @@ export function EditForGoogle({ variant, allItemIds, saving, onSave }: EditForGo
     setDraft(variant.values);
   }
 
-  const changed = FIELDS.filter((f) => draft[f.field].trim() !== variant.values[f.field].trim());
+  const changed = EDIT_FIELDS.filter((f) => draft[f.field].trim() !== variant.values[f.field].trim());
   const set = (field: EditableField, value: string) => setDraft((d) => ({ ...d, [field]: value }));
 
   const save = () => {
@@ -78,7 +93,7 @@ export function EditForGoogle({ variant, allItemIds, saving, onSave }: EditForGo
     onSave({ itemIds: scope === "all" ? allItemIds : [variant.itemId], set: toSet, clear });
   };
 
-  const visible = more ? FIELDS : FIELDS.filter((f) => FIELDS_SHOWN_FIRST.includes(f.field) || variant.edited.includes(f.field));
+  const visible = more ? EDIT_FIELDS : EDIT_FIELDS.filter((f) => FIELDS_SHOWN_FIRST.includes(f.field) || variant.edited.includes(f.field));
 
   return (
     <s-modal id={EDIT_MODAL_ID} heading={`Edit for Google · ${variant.name}`} size="large">
@@ -147,7 +162,7 @@ export function EditForGoogle({ variant, allItemIds, saving, onSave }: EditForGo
           })}
         </div>
         <button type="button" className="fs-pd-more fs-edit-more" onClick={() => setMore((m) => !m)}>
-          {more ? "Show fewer fields" : `Show all ${FIELDS.length} fields`}
+          {more ? "Show fewer fields" : `Show all ${EDIT_FIELDS.length} fields`}
         </button>
       </s-stack>
       <s-button

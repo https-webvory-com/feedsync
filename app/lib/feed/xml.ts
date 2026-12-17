@@ -1,4 +1,5 @@
 import type { GoogleItem } from "./types.js";
+import { sizeTypeList } from "./apparel.js";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -31,7 +32,8 @@ export function itemXml(item: GoogleItem): string {
   const lines = ["<item>"];
   for (const [key, value] of Object.entries(item)) {
     if (value === undefined || value === "") continue;
-    const values = Array.isArray(value) ? value : [value];
+    // size_type is kept as "petite,plus" in the item; Google wants one tag per value.
+    const values = Array.isArray(value) ? value : key === "size_type" ? sizeTypeList(value) : [value];
     for (const v of values) {
       if (!v) continue;
       // RSS core tags have no g: prefix

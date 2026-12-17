@@ -2,6 +2,7 @@ import { parseMappings, type MetafieldMapping } from "./customization.js";
 import { DEFAULT_INTEGRATIONS, parseIntegrations, type IntegrationSettings } from "./integrations.js";
 import { DEFAULT_CHANNELS, parseChannels, parseCustomFeeds, type ChannelsSettings, type CustomFeed } from "./channels.js";
 import { DEFAULT_POWER, parseBlocklist, parsePower, type BlocklistRule, type PowerSettings } from "./powertools.js";
+import { DEFAULT_APPAREL, parseApparel, type ApparelDefaults, type IdentifierMode } from "./apparel.js";
 
 /**
  * Feed settings (Settings > Feed settings). Stored as JSON in `Feed.settingsJson`.
@@ -37,6 +38,10 @@ export interface FeedSettings {
   refresh: "on_change" | "hourly" | "daily";
   /** Order handling time in business days (min_handling_time / max_handling_time). Null = not sent. */
   handlingDays: { min: number | null; max: number | null };
+  /** Clothing attributes for apparel items that have none (gender, age group, size system, size type). */
+  apparel: ApparelDefaults;
+  /** identifier_exists: "auto" sends "no" for variants with neither GTIN nor MPN. */
+  identifierExists: IdentifierMode;
   /** Settings > Product customization > AI optimization. Only changes what Google gets. */
   ai: AiSettings;
   /** Master switch for feed rules (the rules live in `Feed.rulesJson`). Changed by its own action. */
@@ -163,6 +168,8 @@ export const DEFAULT_FEED_SETTINGS: FeedSettings = {
   paused: false,
   refresh: "on_change",
   handlingDays: { min: null, max: null },
+  apparel: DEFAULT_APPAREL,
+  identifierExists: "auto",
   ai: DEFAULT_AI_SETTINGS,
   rulesEnabled: true,
   mappings: [],
@@ -209,6 +216,8 @@ export function parseFeedSettings(input: unknown): FeedSettings {
     paused: s.paused === true,
     refresh: s.refresh === "hourly" || s.refresh === "daily" ? s.refresh : "on_change",
     handlingDays: parseHandling(s.handlingDays),
+    apparel: parseApparel(s.apparel),
+    identifierExists: s.identifierExists === "off" ? "off" : "auto",
     ai: parseAi(s.ai, targets),
     rulesEnabled: s.rulesEnabled !== false,
     mappings: parseMappings(s.mappings),

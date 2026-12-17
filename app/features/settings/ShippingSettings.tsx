@@ -1,6 +1,4 @@
 import { MAX_HANDLING_DAYS, type FeedSettings } from "../../lib/feed/settings";
-import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
-import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 import { SettingsCard } from "./SettingsCard";
 import { countryName } from "./locales";
 import { CountryFlag } from "./CountryFlag";
@@ -25,11 +23,7 @@ export function ShippingSettings({ value, onChange }: ShippingSettingsProps) {
         icon="delivery"
         tone="info"
         heading="Shipping rates"
-        description={
-          GOOGLE_CONNECT_ENABLED
-            ? "Set rates in Merchant Center. Copying them from Shopify needs a Google connection."
-            : "Set your shipping rates in Merchant Center. Handling time below goes into the feed."
-        }
+        description="Set your shipping rates in Merchant Center. Handling time below goes into the feed."
         learnMore={SHIPPING_HELP}
       >
         <div className="fs-country-grid">
@@ -37,17 +31,9 @@ export function ShippingSettings({ value, onChange }: ShippingSettingsProps) {
             <div key={code} className="fs-country">
               <CountryFlag code={code} />
               <span className="fs-country__name">{countryName(code)}</span>
-              {GOOGLE_CONNECT_ENABLED && <s-badge tone="warning">Not synced</s-badge>}
             </div>
           ))}
         </div>
-        {GOOGLE_CONNECT_ENABLED && (
-          <s-stack direction="inline" gap="small" justifyContent="end">
-            <s-button icon="link" commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
-              Copy shipping from Shopify
-            </s-button>
-          </s-stack>
-        )}
       </SettingsCard>
 
       <SettingsCard

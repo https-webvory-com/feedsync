@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
-import { STATUS_META, type ProductView } from "./productQuery";
+import { GOOGLE_FILTERS, STATUS_META, type GoogleFilter, type ProductView } from "./productQuery";
 import { arrowNav } from "../../components/a11y";
 
 export interface SavedViewTab {
@@ -21,6 +21,10 @@ export interface ViewTabsProps {
   onOpenSavedView: (view: SavedViewTab) => void;
   onSaveView: (name: string) => void;
   onDeleteView: (id: string) => void;
+  /** The feed is in Merchant Center, so Google's statuses can filter the table. */
+  googleConnected: boolean;
+  google: GoogleFilter;
+  onSelectGoogle: (google: GoogleFilter) => void;
 }
 
 const STATUS_TABS: { view: ProductView; label: string; tone: string }[] = [
@@ -30,9 +34,6 @@ const STATUS_TABS: { view: ProductView; label: string; tone: string }[] = [
   { view: "blocked", label: STATUS_META.blocked.label, tone: "critical" },
   { view: "excluded", label: STATUS_META.excluded.label, tone: "neutral" },
 ];
-
-/** Google's own statuses. They need a Merchant Center connection, so they open the connect modal. */
-const GOOGLE_STATUSES = ["Approved", "Approved with warnings", "Disapproved", "Pending"];
 
 const MORE_MENU_ID = "product-views-menu";
 const SAVE_POPOVER_ID = "product-save-view-popover";
@@ -98,11 +99,21 @@ export function ViewTabs(props: ViewTabsProps) {
       <s-menu id={MORE_MENU_ID} accessibilityLabel="More views">
         {GOOGLE_CONNECT_ENABLED && (
           <s-section heading="Google status">
-            {GOOGLE_STATUSES.map((status) => (
-              <s-button key={status} commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
-                {status}
-              </s-button>
-            ))}
+            {GOOGLE_FILTERS.map((g) =>
+              props.googleConnected ? (
+                <s-button
+                  key={g.value}
+                  icon={props.google === g.value ? "check" : undefined}
+                  onClick={() => props.onSelectGoogle(props.google === g.value ? "" : g.value)}
+                >
+                  {g.label}
+                </s-button>
+              ) : (
+                <s-button key={g.value} commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
+                  {g.label}
+                </s-button>
+              ),
+            )}
           </s-section>
         )}
         <s-section>

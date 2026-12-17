@@ -7,8 +7,14 @@ import { LANGUAGE_MODAL_ID, LanguageModal } from "./LanguageModal";
 import { SettingsCard } from "./SettingsCard";
 import { CountryFlag, flagUrl } from "./CountryFlag";
 import { ChoiceCards, SwitchRow } from "./controls";
+import { AGE_GROUPS, GENDERS, MAX_SIZE_TYPES, SIZE_SYSTEMS, SIZE_TYPES, type SizeType } from "../../lib/feed/apparel";
 
 const SPEC_URL = "https://support.google.com/merchants/answer/7052112";
+const APPAREL_URL = "https://support.google.com/merchants/answer/6324479";
+const IDENTIFIER_URL = "https://support.google.com/merchants/answer/6324478";
+
+const cap = (v: string) => v[0].toUpperCase() + v.slice(1);
+const SIZE_SYSTEM_LABELS: Record<string, string> = { US: "US", UK: "UK", EU: "EU", AU: "Australia", BR: "Brazil", CN: "China", DE: "Germany", FR: "France", IT: "Italy", JP: "Japan", MEX: "Mexico" };
 /** Rows of countries shown before "View more". */
 const COUNTRY_ROWS = 2;
 
@@ -221,6 +227,83 @@ export function FeedSettingsForm({ value, onChange }: FeedSettingsFormProps) {
             { value: "in", label: "Add automatically", description: "Sent on the next sync", icon: "check-circle", tone: "success", recommended: true },
             { value: "out", label: "Hold back", description: "Excluded until you include them", icon: "hide", tone: "warning" },
           ]}
+        />
+      </SettingsCard>
+
+      <SettingsCard
+        id="apparel"
+        icon="product"
+        tone="magic"
+        heading="Clothing attributes"
+        badge="New"
+        description="Google requires gender, age group, color and size for clothing in the US, UK, DE, FR, JP and BR. Set what your products have no value for."
+        learnMore={APPAREL_URL}
+      >
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
+          <Dropdown
+            label="Gender"
+            searchable={false}
+            value={value.apparel.gender}
+            options={[{ value: "", label: "Don't set" }, ...GENDERS.map((g) => ({ value: g, label: cap(g) }))]}
+            onChange={(v) => onChange({ apparel: { ...value.apparel, gender: v as typeof value.apparel.gender } })}
+          />
+          <Dropdown
+            label="Age group"
+            searchable={false}
+            value={value.apparel.ageGroup}
+            options={[{ value: "", label: "Don't set" }, ...AGE_GROUPS.map((a) => ({ value: a, label: cap(a) }))]}
+            onChange={(v) => onChange({ apparel: { ...value.apparel, ageGroup: v as typeof value.apparel.ageGroup } })}
+          />
+          <Dropdown
+            label="Size system"
+            searchable={false}
+            value={value.apparel.sizeSystem}
+            options={[{ value: "", label: "Don't set" }, ...SIZE_SYSTEMS.map((c) => ({ value: c, label: SIZE_SYSTEM_LABELS[c] ?? c }))]}
+            onChange={(v) => onChange({ apparel: { ...value.apparel, sizeSystem: v as typeof value.apparel.sizeSystem } })}
+          />
+        </s-grid>
+        <div className="fs-choice-group">
+          <span className="fs-choice-group__label">Size type (up to {MAX_SIZE_TYPES})</span>
+          <div className="fs-ch-chips">
+            {SIZE_TYPES.map((t) => {
+              const on = value.apparel.sizeTypes.includes(t);
+              const full = !on && value.apparel.sizeTypes.length >= MAX_SIZE_TYPES;
+              const next: SizeType[] = on ? value.apparel.sizeTypes.filter((x) => x !== t) : [...value.apparel.sizeTypes, t];
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  className="fs-ch-chip"
+                  aria-pressed={on}
+                  disabled={full}
+                  onClick={() => onChange({ apparel: { ...value.apparel, sizeTypes: next } })}
+                >
+                  {cap(t)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <s-text color="subdued">
+          Only fills clothing items that have no value from Shopify, a metafield or a rule. Color and size come from your variant options.
+        </s-text>
+      </SettingsCard>
+
+      <SettingsCard
+        id="identifiers"
+        icon="hashtag"
+        tone="info"
+        heading="Product identifiers"
+        description="Tell Google when a product has no GTIN or MPN, like your own brand or handmade items."
+        learnMore={IDENTIFIER_URL}
+      >
+        <SwitchRow
+          label="Send identifier_exists = no when there's no GTIN or MPN"
+          icon="hashtag"
+          tone="info"
+          description="Keep on unless your products have barcodes you haven't added yet."
+          checked={value.identifierExists === "auto"}
+          onChange={(on) => onChange({ identifierExists: on ? "auto" : "off" })}
         />
       </SettingsCard>
 

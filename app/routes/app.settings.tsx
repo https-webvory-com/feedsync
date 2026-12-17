@@ -43,14 +43,19 @@ import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
 import { useSyncPolling } from "../components/sync";
 import {
+  connectFeed,
   disconnectGoogle,
+  fetchFeedNow,
   getGoogleConnection,
   googleConfigured,
   GoogleError,
   listMerchantAccounts,
   type MerchantAccount,
   selectMerchantAccount,
+  removeFeed,
   startGoogleSignIn,
+  syncGoogleStatuses,
+  updateFeedUrl,
 } from "../lib/google.server";
 import { StatCard, StatGrid, type Tone } from "../components/ui";
 import {
@@ -151,6 +156,8 @@ const PAGES: { id: Page; label: string; icon: string; tone: Tone; fields: (keyof
     tone: "info",
     fields: [
       "targetCountries",
+      "apparel",
+      "identifierExists",
       "feedLabels",
       "language",
       "utm",
@@ -267,7 +274,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     accountShop: tabParam === "account" ? await fetchAccountShop(admin).catch(() => null) : null,
     google:
       tabParam === "account"
-        ? { configured: googleConfigured(), connection: await getGoogleConnection(session.shop).catch(() => null) }
+        ? await (async () => {
+            const c = await getGoogleConnection(session.shop).catch(() => null);
+            return {
+              configured: googleConfigured(),
+              connection: c && {
+                name: c.name,
+                email: c.email,
+                picture: c.picture,
+                merchantId: c.merchantId,
+                merchantName: c.merchantName,
+                dataSourceName: c.dataSourceName,
+                statusesAgo: c.statusesAt ? timeAgo(c.statusesAt) : null,
+              },
+            };
+          })()
         : null,
     metaobjectsAllowed,
     markets,
@@ -295,6 +316,8 @@ const MESSAGES = {
   imports_clear: "Imported values removed. Updating your feed",
   google_select: "Merchant Center account saved",
   google_disconnect: "Google account disconnected",
+  google_fetch: "Google is fetching your feed now. Products update in Merchant Center within about an hour",
+  google_feed_remove: "Feed removed from Merchant Center",
 } as const;
 
 type ActionResult = {
@@ -373,6 +396,26 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       await selectMerchantAccount(session.shop, id);
     } else if (intent === "google_disconnect") {
       await disconnectGoogle(session.shop);
+    } else if (intent === "google_feed_connect") {
+      const status = await getFeedStatus(session.shop);
+      const { created } = await connectFeed(session.shop, {
+        feedUrl: `${publicOrigin(request)}/feeds/${status.feed.token}.xml`,
+        countries: status.settings.targetCountries,
+        language: status.settings.language,
+      });
+      return {
+        ok: true,
+        message: created
+          ? "Feed added to Merchant Center. Google is fetching it now"
+          : "Your feed was already in Merchant Center. Google is fetching it now",
+      };
+    } else if (intent === "google_fetch") {
+      await fetchFeedNow(session.shop);
+    } else if (intent === "google_feed_remove") {
+      await removeFeed(session.shop);
+    } else if (intent === "google_statuses") {
+      const { count } = await syncGoogleStatuses(session.shop);
+      return { ok: true, message: `Google statuses updated for ${count.toLocaleString("en-US")} products` };
     } else if (intent === "imports_clear") {
       await clearImports(session.shop);
     } else if (intent === "save") {
@@ -388,6 +431,11 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       await resetProductChanges(session.shop);
     } else if (intent === "new_url") {
       await regenerateFeedToken(session.shop);
+      // Merchant Center fetches the old URL until it's told the new one.
+      const status = await getFeedStatus(session.shop);
+      await updateFeedUrl(session.shop, `${publicOrigin(request)}/feeds/${status.feed.token}.xml`).catch((err) =>
+        console.error("[settings] Merchant Center feed URL update failed:", err),
+      );
     } else {
       return { ok: false, message: "Unknown action" };
     }
@@ -991,13 +1039,19 @@ export default function SettingsPage() {
                       pending:
                         googleIntent === "google_connect" || googleIntent === "google_accounts"
                           ? googleIntent
-                          : intent === "google_select" || intent === "google_disconnect"
+                          : intent === "google_select" ||
+                              intent === "google_disconnect" ||
+                              intent === "google_feed_connect" ||
+                              intent === "google_fetch" ||
+                              intent === "google_feed_remove" ||
+                              intent === "google_statuses"
                             ? intent
                             : null,
                       onConnect: connectGoogle,
                       onLoadAccounts: loadMerchantAccounts,
                       onSelect: (id) => send({ intent: "google_select", id }),
                       onDisconnect: () => send({ intent: "google_disconnect" }),
+                      onFeed: (feedIntent) => send({ intent: feedIntent }),
                     }
                   }
                 />

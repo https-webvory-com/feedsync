@@ -1053,3 +1053,73 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
 - Settings > Account summary cards: Plan was hard-coded "Free / Early access" (owner stores showed Free); now the
   real plan name. Merchant Center card shows only with `GOOGLE_CONNECT_ENABLED`, and reads the real connection.
   Google Ads card removed (not built). Verified: typecheck, lint, 194 tests.
+
+## 61. Full project explainer doc (2026-12-17)
+- Wrote a Hinglish explainer of the whole app as a Claude Doc (owner's link: https://claude.ai/artifact/MPMMku3phyJBzcxeaGhxvw):
+  overview, data-flow diagram, every admin tab, backend (sync, feed engine, health score, rules, public feed URL,
+  webhooks, optional scopes), database tables, plans and limits, deploy diagram, roadmap diagram and open items.
+- Docs found out of date while writing (not fixed yet): DEPLOY.md says pm2 (server uses systemd `feedsync.service`);
+  restart secret named `DEPLOY_RESTART_CMD` in §58 vs `SERVER_RESTART_CMD` in the workflow; BUILT_FOR_SHOPIFY.md
+  still marks billing ❌; ROADMAP Phase 4 hosting line is stale. No code changed.
+
+## 62. Apparel attributes for a healthy Google feed (2026-12-17)
+- Client asked for Google's apparel attributes. Checked their list against Google's spec: right except
+  `condition` (optional for new items), `identifier_exists` (recommended, not required) and `size_system` "IN"
+  (not a Google value). Built what Google actually asks for:
+  - New `app/lib/feed/apparel.ts`: allowed values (gender, age_group, size_system, size_type), apparel detection
+    (Google category first, then type/title words), defaults, value clean-up, identifier_exists auto.
+  - Settings > Feed configuration: new "Clothing attributes" card (gender, age group, size system, up to 2 size
+    types) and "Product identifiers" switch (identifier_exists = no when no GTIN and no MPN; on by default).
+  - Health check: missing gender / age group / color / size are errors when a target country is US, GB, DE, FR, JP
+    or BR (warnings elsewhere). New checks: bad_gender, bad_age_group, bad_size (lists), bad_color (> 3),
+    bad_size_system, bad_size_type, identifier_conflict, bad_identifier_exists. Help text for each.
+  - Edit for Google: size system (dropdown), size type, identifier exists. Rules, metafields and CSV import can set
+    identifier_exists. Product page shows size system, size type, identifier exists.
+  - XML: each size type is its own `<g:size_type>` tag.
+- Effect on live stores: clothing without gender or age group now shows as Blocked for US-targeted feeds until the
+  merchant sets the Clothing attributes card (one save fixes all). Scores drop until then.
+- Verified: 207 tests (13 new), typecheck, lint, build. Not yet checked in the dev store.
+
+## 63. Bulk edit and stronger feed rules (2026-12-17)
+- Matches the competitor's bulk edit and rule conditions, and goes past them:
+  - **Bulk edit (Products):** select rows, then "Edit for Google" sets up to 10 fields at once (gender, age group,
+    color, size, labels, ...) or removes earlier edits so the variants follow Shopify again. "Select all N that
+    match" changes every variant matching the search, view and filters, not just the page (up to 50,000).
+    Same validation as Edit for Google (shared `parseEdits` / `writeEdits` in `feed.server.ts`); new
+    `BulkEditModal.tsx`, `filterItems` in `productQuery.ts`, `bulk_edit` intent in `app.products.tsx`.
+  - **Feed rules:** conditions can be "All match (AND)" or "Any matches (OR)"; up to 10 conditions.
+    New condition fields: description, Google category, material, gender, age group, GTIN, image.
+    New operators: contains any of / none of (comma word list), does not contain, is not, starts with, ends with.
+    New action "Fill if empty" (never overwrites). Two new starter templates: gender from title/description
+    words, kids' age group from tag or collection.
+- Verified: 217 tests (10 new), typecheck, lint, build. Not yet checked in the dev store. Not committed.
+
+## 64. Google Merchant Center: switched on and completed (2026-12-17)
+- `GOOGLE_CONNECT_ENABLED = true`. Merchant API v1 shapes checked against Google's reference pages (datasources_v1,
+  products_v1, reports_v1, ReportingContextEnum).
+- **Feed in Merchant Center** (Settings > Account > "Your feed in Google", `connectFeed` in `google.server.ts`):
+  one click adds our XML URL as a primary product data source (`FREQUENCY_DAILY`, 03:00 UTC, feed label = first
+  target country, content language = feed language), reusing one that already fetches the URL, then asks Google to
+  fetch now (`dataSources:fetch`). "Fetch now", "Remove from Merchant Center" (with confirm). A new feed URL patches
+  the data source's `fetchUri`.
+- **Google statuses**: `syncGoogleStatuses` reads `products/v1 .../products` (1000 a page, up to 200k), keeps per
+  offer id: approved / approved with warnings / pending / disapproved + Google's issues (`google-status.ts`, pure,
+  tested). Stored gzipped on `GoogleConnection` (migration `20261217120000_google_feed_status`). Products: Google
+  badge under our status, "Sync Google statuses" button, Google status filter in More views (+ "Not in Google yet"),
+  works with bulk edit "select all". Feed items now remember the id Google got (`googleId`) when the ID format
+  setting changes it, so statuses land on the right row.
+- **Performance**: `getGooglePerformance` (reports `product_performance_view`: daily totals, previous period, per
+  offer), cached 1 h; loaded after the page via `/app/google-performance`. Products KPI cards and Analytics (KPIs
+  with change, daily trend chart, top 5 products with titles) show real numbers. Conversions are free listings only.
+- Analytics > Top problems > "From Google": Google's issues ranked, linking to Google's help.
+- Removed dead ends: Google Ads card, "Copy shipping settings" checkbox, shipping "Not synced" / "Copy shipping
+  from Shopify" (not built). Connect Google modal now links to Settings instead of "Coming soon".
+- Server without Google keys: Account shows a "being set up" banner instead of a sign-in loop.
+- Verified: 222 tests (5 new), typecheck, lint, build. Not tested against a real Merchant Center account yet.
+- **Owner steps before it works live:** enable Merchant API in Google Cloud; rotate the client secret; on the server
+  set `GOOGLE_CLIENT_ID` (full value), `GOOGLE_CLIENT_SECRET`, `GOOGLE_TOKEN_KEY` (new 32-byte base64),
+  `GOOGLE_REDIRECT_URI=https://feedsync.webvory.com/google/callback`, restart; OAuth consent screen: add test users
+  until Google verifies the app (the content scope may need verification). First sign-in by an admin of the
+  Merchant Center account registers the Cloud project (`registerGcp`).
+- Unconfirmed in Google's docs, watch on first live run: MCQL `customer_country_code` (country filter) and whether
+  `fileName` is needed for fetch data sources (we send "feedsync.xml").

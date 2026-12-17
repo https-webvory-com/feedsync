@@ -3,8 +3,10 @@ import { EmptyState, ScoreBadge } from "../../components";
 import { Dropdown } from "../../components/Dropdown";
 import { SkTableRows, useDelayedFlag } from "../../components/skeletons";
 import type { CachedFeedItem } from "../../lib/feed/types";
+import { BULK_EDIT_MODAL_ID, BulkEditModal, type BulkEditChange } from "./BulkEditModal";
 import { formatPrice, thumbnailUrl } from "../../lib/format";
 import {
+  GOOGLE_FILTERS,
   PAGE_SIZES,
   SORT_OPTIONS,
   STATUS_META,
@@ -27,6 +29,9 @@ export interface ProductIndexTableProps {
   onQueryChange: (patch: Partial<ProductQuery>) => void;
   onClearFilters: () => void;
   onSetExcluded: (productIds: string[], excluded: boolean) => void;
+  /** Edit for Google on the selection: these variants, or every variant matching the filters. */
+  onBulkEdit: (target: { itemIds: string[] } | { allMatching: true }, change: BulkEditChange) => void;
+  bulkEditPending: boolean;
   /** View tabs shown at the top of the card. */
   tabs?: ReactNode;
   /** Issues present in the feed, for the issue filter. */
@@ -49,9 +54,13 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
     bulkPending,
     onQueryChange,
     onSetExcluded,
+    onBulkEdit,
+    bulkEditPending,
     issueOptions,
   } = props;
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // "Select all N that match": the edit goes to every page, not just this one.
+  const [allMatching, setAllMatching] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Selection only counts rows on the current page, so a new page or query starts clean.
@@ -65,8 +74,13 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
   const selectedProductIds = [...new Set(selectedRows.map((r) => r.productId))];
   const productWord = selectedProductIds.length === 1 ? "product" : "products";
 
-  const change = (patch: Partial<ProductQuery>) => {
+  const clearSelection = () => {
     setSelected(new Set());
+    setAllMatching(false);
+  };
+
+  const change = (patch: Partial<ProductQuery>) => {
+    clearSelection();
     onQueryChange({ page: 1, ...patch });
   };
 
@@ -78,24 +92,36 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
     );
   };
 
-  const toggleRow = (id: string, checked: boolean) =>
+  const toggleRow = (id: string, checked: boolean) => {
+    setAllMatching(false);
     setSelected((current) => {
       const next = new Set(current);
       if (checked) next.add(id);
       else next.delete(id);
       return next;
     });
+  };
 
-  const togglePage = (checked: boolean) =>
+  const togglePage = (checked: boolean) => {
+    setAllMatching(false);
     setSelected(checked ? new Set(pageIds) : new Set());
+  };
 
   const bulk = (excluded: boolean) => {
     onSetExcluded(selectedProductIds, excluded);
-    setSelected(new Set());
+    clearSelection();
+  };
+
+  const canSelectAllMatching = allSelected && props.filteredCount > rows.length;
+  const editCount = allMatching ? props.filteredCount : selectedRows.length;
+  const bulkEdit = (change: BulkEditChange) => {
+    onBulkEdit(allMatching ? { allMatching: true } : { itemIds: selectedRows.map((r) => r.id) }, change);
+    clearSelection();
   };
 
   const chipsActive =
-    query.q !== "" || query.stock !== "any" || query.issue !== "";
+    query.q !== "" || query.stock !== "any" || query.issue !== "" || query.google !== "";
+  const googleLabel = GOOGLE_FILTERS.find((g) => g.value === query.google)?.label;
   const filtersActive = chipsActive || query.view !== "all";
   const issueLabel =
     issueOptions.find((o) => o.code === query.issue)?.message ??
@@ -116,20 +142,43 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                 alignItems="center"
                 justifyContent="space-between"
               >
-                <s-text type="strong">
-                  {selectedRows.length} selected ({selectedProductIds.length}{" "}
-                  {productWord})
-                </s-text>
+                <s-stack direction="inline" gap="small" alignItems="center">
+                  <s-text type="strong">
+                    {allMatching
+                      ? `All ${props.filteredCount.toLocaleString("en-US")} matching variants selected`
+                      : `${selectedRows.length} selected (${selectedProductIds.length} ${productWord})`}
+                  </s-text>
+                  {canSelectAllMatching && (
+                    <s-button variant="tertiary" onClick={() => setAllMatching((v) => !v)}>
+                      {allMatching
+                        ? "Only this page"
+                        : `Select all ${props.filteredCount.toLocaleString("en-US")} that match`}
+                    </s-button>
+                  )}
+                </s-stack>
                 <s-stack direction="inline" gap="small">
-                  <s-button loading={bulkPending} onClick={() => bulk(true)}>
-                    Exclude from feed
+                  <s-button
+                    variant="primary"
+                    icon="edit"
+                    loading={bulkEditPending}
+                    commandFor={BULK_EDIT_MODAL_ID}
+                    command="--show"
+                  >
+                    Edit for Google
                   </s-button>
-                  <s-button loading={bulkPending} onClick={() => bulk(false)}>
-                    Include in feed
-                  </s-button>
+                  {!allMatching && (
+                    <>
+                      <s-button loading={bulkPending} onClick={() => bulk(true)}>
+                        Exclude from feed
+                      </s-button>
+                      <s-button loading={bulkPending} onClick={() => bulk(false)}>
+                        Include in feed
+                      </s-button>
+                    </>
+                  )}
                   <s-button
                     variant="tertiary"
-                    onClick={() => setSelected(new Set())}
+                    onClick={clearSelection}
                   >
                     Cancel
                   </s-button>
@@ -207,6 +256,15 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                       accessibilityLabel="Remove issue filter"
                     >
                       Issue: {issueLabel}
+                    </s-clickable-chip>
+                  )}
+                  {googleLabel && (
+                    <s-clickable-chip
+                      removable
+                      onRemove={() => change({ google: "" })}
+                      accessibilityLabel="Remove Google status filter"
+                    >
+                      Google: {googleLabel}
                     </s-clickable-chip>
                   )}
                   {query.stock !== "any" && (
@@ -319,7 +377,10 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
                     <ScoreBadge score={item.score} />
                   </s-table-cell>
                   <s-table-cell>
-                    <s-badge tone={meta.tone}>{meta.label}</s-badge>
+                    <s-stack direction="block" gap="small-300">
+                      <s-badge tone={meta.tone}>{meta.label}</s-badge>
+                      {item.googleStatus && <GoogleBadge status={item.googleStatus} />}
+                    </s-stack>
                   </s-table-cell>
                   <s-table-cell>
                     {topIssue ? (
@@ -392,6 +453,23 @@ export function ProductIndexTable(props: ProductIndexTableProps) {
           </s-box>
         )}
       </s-section>
+      <BulkEditModal
+        variantCount={editCount}
+        productCount={allMatching ? null : selectedProductIds.length}
+        saving={bulkEditPending}
+        onSave={bulkEdit}
+      />
     </>
+  );
+}
+
+/** Google's own verdict, under our status. */
+function GoogleBadge({ status }: { status: string }) {
+  const g = GOOGLE_FILTERS.find((f) => f.value === status);
+  if (!g) return null;
+  return (
+    <s-badge tone={g.tone}>
+      {g.value === "missing" ? "Not in Google" : `Google: ${g.label}`}
+    </s-badge>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRules, ruleMatches, type FeedRule } from "./index";
+import { applyRules, describeConditions, parseRule, ruleMatches, type Condition, type FeedRule } from "./index";
 import { item, product } from "../../test/fixtures";
 
 const rule = (over: Partial<FeedRule>): FeedRule => ({ name: "r", conditions: [], actions: [], ...over });
@@ -74,5 +74,92 @@ describe("applyRules", () => {
       rule({ conditions: [{ field: "brand", op: "equals", value: "Zed" }], actions: [{ field: "color", type: "set", value: "Blue" }] }),
     ]);
     expect(out.color).toBe("Blue");
+  });
+});
+
+describe("rule conditions: OR, word lists and more fields", () => {
+  const m = (conditions: Condition[], match?: "all" | "any", i = item(), p = product()) =>
+    ruleMatches(rule({ conditions, match }), i, p);
+
+  it("matches all conditions by default and any one with match any", () => {
+    const conds: Condition[] = [
+      { field: "brand", op: "equals", value: "Acme" },
+      { field: "color", op: "equals", value: "Blue" },
+    ];
+    expect(m(conds)).toBe(false);
+    expect(m(conds, "any")).toBe(true);
+    expect(m([{ field: "color", op: "equals", value: "Blue" }, { field: "size", op: "equals", value: "XL" }], "any")).toBe(false);
+  });
+
+  it("checks a comma list with any of / none of, ignoring case", () => {
+    expect(m([{ field: "title", op: "any_of", value: "gown, EVENING ,  " }])).toBe(true);
+    expect(m([{ field: "title", op: "any_of", value: "gown, kids" }])).toBe(false);
+    expect(m([{ field: "title", op: "none_of", value: "gown, kids" }])).toBe(true);
+    expect(m([{ field: "title", op: "none_of", value: "gown, dress" }])).toBe(false);
+  });
+
+  it("supports not, starts with and ends with", () => {
+    expect(m([{ field: "brand", op: "not_equals", value: "acme" }])).toBe(false);
+    expect(m([{ field: "title", op: "not_contains", value: "shirt" }])).toBe(true);
+    expect(m([{ field: "title", op: "starts_with", value: "red evening" }])).toBe(true);
+    expect(m([{ field: "title", op: "ends_with", value: "occasion" }])).toBe(true);
+  });
+
+  it("reads description, Google category and image", () => {
+    expect(m([{ field: "description", op: "contains", value: "wedding" }])).toBe(true);
+    expect(m([{ field: "google_product_category", op: "equals", value: "2271" }])).toBe(true);
+    expect(m([{ field: "image_link", op: "empty" }], "all", item({ image_link: "" }))).toBe(true);
+  });
+});
+
+describe("fill if empty action", () => {
+  it("fills an empty value and never overwrites one", () => {
+    const actions = [{ field: "gender", type: "fill" as const, value: "unisex" }];
+    expect(apply([rule({ actions })], item({ gender: undefined })).gender).toBe("unisex");
+    expect(apply([rule({ actions })], item({ gender: "female" })).gender).toBe("female");
+  });
+
+  it("fills gender from words in the description with an OR rule", () => {
+    const r = rule({
+      match: "any",
+      conditions: [
+        { field: "title", op: "any_of", value: "men, gents" },
+        { field: "description", op: "any_of", value: "wedding" },
+      ],
+      actions: [{ field: "gender", type: "fill", value: "female" }],
+    });
+    expect(apply([r], item({ gender: "" })).gender).toBe("female");
+  });
+});
+
+describe("parseRule", () => {
+  it("keeps match any only when there are two or more conditions", () => {
+    const base = { name: "x", actions: [{ field: "gender", type: "fill", value: "female" }] };
+    const one = parseRule({ ...base, match: "any", conditions: [{ field: "title", op: "any_of", value: "a, b" }] });
+    const two = parseRule({
+      ...base,
+      match: "any",
+      conditions: [
+        { field: "title", op: "any_of", value: "a" },
+        { field: "description", op: "contains", value: "b" },
+      ],
+    });
+    expect(one?.match).toBeUndefined();
+    expect(one?.actions[0].type).toBe("fill");
+    expect(two?.match).toBe("any");
+    expect(describeConditions(two!)).toBe('Title contains any of "a" or Description contains "b"');
+  });
+
+  it("drops unknown fields and ops", () => {
+    const r = parseRule({
+      name: "x",
+      conditions: [
+        { field: "secret", op: "contains", value: "a" },
+        { field: "title", op: "regex", value: "a" },
+        { field: "title", op: "contains", value: "a" },
+      ],
+      actions: [{ field: "gender", type: "set", value: "male" }],
+    });
+    expect(r?.conditions).toHaveLength(1);
   });
 });

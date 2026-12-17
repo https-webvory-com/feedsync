@@ -108,6 +108,11 @@ model GoogleConnection {
   scope           String
   merchantId      String? // chosen Merchant Center account id
   merchantName    String?
+  /// Our feed's data source in Merchant Center (accounts/{id}/dataSources/{id}).
+  dataSourceName  String?
+  /// Product statuses read from Merchant API (gzipped JSON, see google.server.ts).
+  statusesGz      Bytes?
+  statusesAt      DateTime?
   connectedAt     DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }

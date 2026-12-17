@@ -1637,6 +1637,7 @@ s-page > s-banner:hover {
   background: #fafafa;
 }
 .fs-rule-block__title { font-weight: 650; color: #303030; }
+.fs-rule-block__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .fs-rule-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) 32px;
@@ -2301,6 +2302,7 @@ s-page > s-banner:hover {
 .fs-ch-chip:hover { border-color: #c9c9c9; background: #fafafa; }
 .fs-ch-chip:focus-visible { outline: 2px solid var(--fs-focus); outline-offset: 2px; }
 .fs-ch-chip[aria-pressed="true"] { border-color: var(--fs-info-solid); background: var(--fs-info-bg); color: var(--fs-info-fg); font-weight: 600; }
+.fs-ch-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .fs-ch-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 16px; text-align: center; }
 .fs-ch-feed { flex-wrap: wrap; }

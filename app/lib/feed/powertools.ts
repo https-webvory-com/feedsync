@@ -3,6 +3,7 @@
  * local inventory preferences. Pure helpers shared by the sync and the screens.
  */
 import { GOOGLE_ATTRIBUTES } from "./customization.js";
+import { normalizeApparel } from "./apparel.js";
 import type { GoogleItem, ShopifyProduct } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -88,7 +89,11 @@ export function applyOverrides(items: GoogleItem[], overrides: Overrides): Googl
   if (Object.keys(overrides).length === 0) return items;
   return items.map((item) => {
     const o = overrides[item.id];
-    return o ? { ...item, ...o } : item;
+    if (!o) return item;
+    const merged = normalizeApparel({ ...item, ...o });
+    // A GTIN or MPN added by hand means the product has an identifier after all.
+    if ((o.gtin || o.mpn) && !o.identifier_exists && merged.identifier_exists === "no") delete merged.identifier_exists;
+    return merged;
   });
 }
 

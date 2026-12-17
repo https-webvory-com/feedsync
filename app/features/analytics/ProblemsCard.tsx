@@ -5,6 +5,7 @@ import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
 import type { CachedIssueSummary } from "../../lib/feed/types";
 import { arrowNav } from "../../components/a11y";
 import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
+import type { GoogleIssueSummary } from "../../lib/google-status";
 
 type Tab = "error" | "warning" | "google";
 
@@ -12,7 +13,16 @@ type Tab = "error" | "warning" | "google";
  * Problems ranked by how many variants they hit: our errors (Google rejects these), warnings
  * (accepted but rank lower) and, once connected, Google's own Merchant Center issues.
  */
-export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; total: number }) {
+export function ProblemsCard({
+  issues,
+  total,
+  google = null,
+}: {
+  issues: CachedIssueSummary[];
+  total: number;
+  /** Google's issues once Merchant Center is connected (empty until statuses are read). */
+  google?: GoogleIssueSummary[] | null;
+}) {
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity !== "error");
   const [tab, setTab] = useState<Tab>(errors.length ? "error" : "warning");
@@ -20,7 +30,7 @@ export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; 
   const tabs: { value: Tab; label: string; count?: number }[] = [
     { value: "error", label: "Errors", count: errors.length },
     { value: "warning", label: "Warnings", count: warnings.length },
-    ...(GOOGLE_CONNECT_ENABLED ? [{ value: "google" as const, label: "From Google" }] : []),
+    ...(GOOGLE_CONNECT_ENABLED ? [{ value: "google" as const, label: "From Google", count: google?.length }] : []),
   ];
 
   return (
@@ -43,7 +53,45 @@ export function ProblemsCard({ issues, total }: { issues: CachedIssueSummary[]; 
         </div>
       </div>
 
-      {tab === "google" ? (
+      {tab === "google" && google ? (
+        google.length === 0 ? (
+          <div className="fs-an-locked">
+            <IconTile icon="check-circle" tone="success" />
+            <span className="fs-an-locked__text">
+              <s-text type="strong">No issues from Google</s-text>
+              <s-text color="subdued">Or statuses not read yet: Settings &gt; Account &gt; Update Google statuses.</s-text>
+            </span>
+          </div>
+        ) : (
+          <div className="fs-list">
+            {google.slice(0, 5).map((issue) => {
+              const tone = issue.severity === "DISAPPROVED" ? "critical" : issue.severity === "DEMOTED" ? "warning" : "info";
+              const percent = total ? Math.min(100, Math.round((issue.count / total) * 100)) : 0;
+              const body = (
+                <>
+                  <span className="fs-row__body">
+                    <s-text type="strong">{issue.description}</s-text>
+                    <Meter percent={percent} tone={tone === "info" ? "warning" : tone} />
+                  </span>
+                  <span className="fs-row__meta">{issue.count.toLocaleString("en-US")} products</span>
+                </>
+              );
+              return issue.documentation ? (
+                <a key={issue.code} href={issue.documentation} target="_blank" rel="noreferrer" className="fs-row">
+                  {body}
+                  <span className="fs-row__chevron">
+                    <s-icon type="external" />
+                  </span>
+                </a>
+              ) : (
+                <div key={issue.code} className="fs-row fs-row--static">
+                  {body}
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : tab === "google" ? (
         <div className="fs-an-locked">
           <IconTile icon="lock" tone="info" />
           <span className="fs-an-locked__text">

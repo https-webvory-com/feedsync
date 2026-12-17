@@ -197,3 +197,34 @@ Newest first. Each entry: date, decision, why.
 - **2026-12-16 — `automatically_update_urls_on_dev = false`.** The app has one Shopify config, now pointing at the
   live domain. With `true`, every `npm run dev` would swap the live URL for a tunnel and break installed stores.
   For local work, use a separate dev app config (`shopify app config link`) later.
+- **2026-12-17 — Clothing attributes follow Google's spec, strict only where Google is.** A client asked for a
+  "healthy" apparel feed. gender, age_group, color and size are errors (item blocked) only when a target country
+  is one where Google requires them (US, GB, DE, FR, JP, BR); elsewhere they stay warnings, because Google only
+  recommends them there. The Google category wins over the title when deciding what is apparel.
+- **2026-12-17 — Clothing defaults fill gaps, never overwrite.** Settings > Feed configuration sets gender, age
+  group, size system and size type for apparel items with no value from Shopify or a metafield. Rules run after and
+  can change them; hand edits and imports win over everything. size_system offers only Google's 11 values (no "IN").
+- **2026-12-17 — identifier_exists = "no" automatically when a variant has no GTIN and no MPN.** Google recommends it
+  for such products. On by default; it never fires while the SKU fills MPN. A GTIN or MPN added by hand removes it.
+  Can be turned off, set per variant in Edit for Google, by rule, metafield or import.
+- **2026-12-17 — Values are cleaned into Google's words, unknown ones are flagged, not guessed.** "Women's" becomes
+  female, "GB" becomes UK, "Red, White" becomes Red/White, "N/A" sizes are dropped. Anything else stays as typed so
+  the health check shows it. item_group_id is still sent for single-variant products (Google says to skip it there);
+  left as is because the app keys products on it internally.
+- **2026-12-17 — Bulk edit replaces values; "fill only empty" lives in rules.** Bulk edit writes the same per-variant
+  overrides as Edit for Google (it wins over Shopify, rules and defaults), so it is the tool for "set these products to
+  X". Filling only empty values needs the value each variant has after mapping, so that is a rule action
+  ("Fill if empty") applied on every sync, which also covers products added later.
+- **2026-12-17 — Rules combine conditions with one AND or one OR, not nested groups.** Covers the competitor's
+  AND/OR with a simpler screen; "contains any of" handles most OR needs inside one condition. Old rules have no
+  `match` and stay AND.
+- **2026-12-17 — Google gets the feed as a scheduled-fetch data source, not per-product pushes.** Merchant Center
+  fetches our XML URL daily, so the feed, rules, edits and health fixes reach Google exactly as built, with no
+  per-product quota or retry logic. "Fetch now" covers big changes (Google suggests at most ~once a day; more often
+  means the Products API). Per-product push stays a later option for instant updates.
+- **2026-12-17 — Google statuses are read on demand and stored; performance is cached in memory for an hour.**
+  Statuses feed the table filter and bulk edit, so they live in the database; performance is display-only and
+  loaded after the page so a slow Google report never slows the admin.
+- **2026-12-17 — Changing target country or language after sending does not move the Merchant Center data
+  source.** Google makes feed label and content language immutable; to change them, remove the feed and send it
+  again.

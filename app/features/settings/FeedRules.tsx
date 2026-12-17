@@ -5,6 +5,8 @@ import {
   CONDITION_FIELDS,
   CONDITION_OPS,
   GOOGLE_ATTRIBUTES,
+  LIST_OPS,
+  MAX_CONDITIONS,
   MAX_RULES,
   RULE_TOKENS,
   describeActions,
@@ -45,12 +47,32 @@ const TEMPLATES: { label: string; rule: FeedRule }[] = [
     },
   },
   {
-    label: "Set gender for a tag",
+    label: "Fill gender from words in the title or description",
     rule: {
       name: "Women's products",
       enabled: true,
-      conditions: [{ field: "tag", op: "contains", value: "women" }],
-      actions: [{ field: "gender", type: "set", value: "female" }],
+      match: "any",
+      conditions: [
+        { field: "title", op: "any_of", value: "women, womens, ladies, dress, gown" },
+        { field: "description", op: "any_of", value: "women, ladies" },
+      ],
+      actions: [
+        { field: "gender", type: "fill", value: "female" },
+        { field: "age_group", type: "fill", value: "adult" },
+      ],
+    },
+  },
+  {
+    label: "Kids' age group for a tag or collection",
+    rule: {
+      name: "Kids' products",
+      enabled: true,
+      match: "any",
+      conditions: [
+        { field: "tag", op: "any_of", value: "kids, girls, boys" },
+        { field: "collection", op: "any_of", value: "kids, girls, boys" },
+      ],
+      actions: [{ field: "age_group", type: "fill", value: "kids" }],
     },
   },
 ];
@@ -232,7 +254,29 @@ function RuleModal({
         />
 
         <div className="fs-rule-block">
-          <span className="fs-rule-block__title">If</span>
+          <span className="fs-rule-block__head">
+            <span className="fs-rule-block__title">If</span>
+            {rule.conditions.length > 1 && (
+              <span className="fs-ch-chips" role="group" aria-label="How conditions combine">
+                {(
+                  [
+                    ["all", "All match (AND)"],
+                    ["any", "Any matches (OR)"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="fs-ch-chip"
+                    aria-pressed={(rule.match ?? "all") === value}
+                    onClick={() => onChange({ ...rule, match: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
           {rule.conditions.length === 0 ? (
             <s-text color="subdued">All products</s-text>
           ) : (
@@ -257,6 +301,7 @@ function RuleModal({
                   <s-text-field
                     label="Value"
                     labelAccessibilityVisibility="exclusive"
+                    placeholder={LIST_OPS.includes(c.op) ? "women, ladies, girls" : undefined}
                     value={c.value ?? ""}
                     onInput={(e) => setCondition(i, { value: e.currentTarget.value })}
                   />
@@ -272,16 +317,19 @@ function RuleModal({
               </div>
             ))
           )}
-          {rule.conditions.length < 5 && (
+          {rule.conditions.length < MAX_CONDITIONS && (
             <span>
               <s-button
                 variant="tertiary"
                 icon="plus"
                 onClick={() => onChange({ ...rule, conditions: [...rule.conditions, { field: "title", op: "contains", value: "" }] })}
               >
-                {rule.conditions.length ? "And another condition" : "Only some products"}
+                {rule.conditions.length ? (rule.match === "any" ? "Or another condition" : "And another condition") : "Only some products"}
               </s-button>
             </span>
+          )}
+          {rule.conditions.some((c) => LIST_OPS.includes(c.op)) && (
+            <s-text color="subdued">Separate words with commas. Matching ignores upper and lower case.</s-text>
           )}
         </div>
 
@@ -307,7 +355,7 @@ function RuleModal({
               <s-text-field
                 label="Value"
                 labelAccessibilityVisibility="exclusive"
-                placeholder="Text, or {brand}"
+                placeholder={a.field === "gender" ? "female, male or unisex" : a.field === "age_group" ? "adult, kids, toddler, infant, newborn" : "Text, or {brand}"}
                 value={a.value}
                 onInput={(e) => setAction(i, { value: e.currentTarget.value })}
               />

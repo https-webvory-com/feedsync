@@ -14,6 +14,7 @@ import { timeAgo } from "../lib/format";
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
+import { getGoogleConnection, readGoogleStatuses, summarizeGoogleIssues } from "../lib/google.server";
 import { countryName } from "../features/settings/locales";
 import { flagUrl } from "../features/settings/CountryFlag";
 import {
@@ -48,6 +49,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     updated: salesState?.fetchedAt ? timeAgo(new Date(salesState.fetchedAt)).toLowerCase() : null,
     views: salesState?.data ? SALES_WINDOWS.map((w) => salesView(salesState.data!, summary.compactItems, w)) : null,
   };
+  const google = GOOGLE_CONNECT_ENABLED ? await getGoogleConnection(session.shop).catch(() => null) : null;
+  const googleIssues =
+    google?.merchantId && google.statusesAt
+      ? summarizeGoogleIssues((await readGoogleStatuses(session.shop)).statuses).slice(0, 20)
+      : null;
   let history = await getHealthHistory(session.shop, 90);
   // First visit (or no sync today yet): start the history from the current feed, so the chart has a point.
   if (summary.hasSnapshot && summary.feed.lastGeneratedAt) {
@@ -66,6 +72,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     syncError: summary.syncError,
     insights: feedInsights(summary.compactItems),
     issues: summary.issues,
+    googleConnected: !!google?.merchantId,
+    googleIssues,
     countries,
     history,
     sales,
@@ -160,7 +168,7 @@ export default function AnalyticsPage() {
           <SyncBanner syncing={d.syncing} progress={d.syncProgress} syncError={d.syncError} onRetry={refresh} />
 
           {GOOGLE_CONNECT_ENABLED && (
-            <GooglePerformance period={period} country={country} countries={countryOptions} onChange={setFilters} />
+            <GooglePerformance connected={d.googleConnected} period={period} country={country} countries={countryOptions} onChange={setFilters} />
           )}
 
           <s-section accessibilityLabel="Sales">
@@ -183,7 +191,7 @@ export default function AnalyticsPage() {
                 <BrandsCard insights={d.insights} />
               </div>
               <div className="fs-an-col">
-                <ProblemsCard issues={d.issues} total={d.insights.total} />
+                <ProblemsCard issues={d.issues} total={d.insights.total} google={d.googleConnected ? d.googleIssues ?? [] : null} />
                 <PriceStockCard insights={d.insights} />
               </div>
             </div>

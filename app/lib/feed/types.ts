@@ -54,6 +54,12 @@ export interface GoogleItem {
   material?: string;
   gender?: string;
   age_group?: string;
+  /** US, UK, EU... (see lib/feed/apparel.ts). */
+  size_system?: string;
+  /** Up to two, comma-separated in the item ("petite,plus"); one XML tag each. */
+  size_type?: string;
+  /** "no" when the product has no GTIN or MPN. */
+  identifier_exists?: string;
   custom_label_0?: string;
   custom_label_1?: string;
   custom_label_2?: string;
@@ -73,12 +79,26 @@ export interface FeedContext {
 /** Rule: if conditions match, apply actions to the Google item. */
 export interface Condition {
   field: string; // item field or "tag" / "collection" / "vendor"
-  op: "equals" | "contains" | "gt" | "lt" | "empty" | "not_empty";
+  op:
+    | "equals"
+    | "not_equals"
+    | "contains"
+    | "not_contains"
+    | "any_of"
+    | "none_of"
+    | "starts_with"
+    | "ends_with"
+    | "gt"
+    | "lt"
+    | "empty"
+    | "not_empty";
+  /** For any_of / none_of: words separated by commas. */
   value?: string;
 }
 export interface Action {
   field: string;
-  type: "set" | "prefix" | "suffix" | "template";
+  /** fill = set only when the value is empty (never overwrites). */
+  type: "set" | "fill" | "prefix" | "suffix" | "template";
   value: string; // template supports {title} {brand} {color} {size} ...
 }
 export interface FeedRule {
@@ -86,6 +106,8 @@ export interface FeedRule {
   name: string;
   /** Off = kept but not applied. Missing means on. */
   enabled?: boolean;
+  /** "all" = every condition must match (AND, the default); "any" = one is enough (OR). */
+  match?: "all" | "any";
   conditions: Condition[];
   actions: Action[];
 }
@@ -124,6 +146,10 @@ export interface CachedFeedItem {
   score: number;
   issues: FeedIssue[];
   excluded?: boolean; // on the blocklist: shown in the app, left out of the feed
+  /** The id Google gets, when the ID format setting makes it differ from `id`. */
+  googleId?: string;
+  /** Google's status (approved, warnings, pending, disapproved, missing). Added by the Products page, not stored. */
+  googleStatus?: string;
 }
 
 export interface CachedIssueSummary {

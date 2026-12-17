@@ -50,9 +50,40 @@ describe("checkItem", () => {
     expect(codes(item({ ...bare, product_type: "Dresses" }))).toEqual(
       expect.arrayContaining(["missing_color", "missing_size", "missing_gender", "missing_age_group"]),
     );
-    expect(codes(item({ ...bare, title: "Ceramic mug for coffee lovers and tea fans alike", product_type: "Mugs" }))).not.toContain(
-      "missing_color",
-    );
+    expect(
+      codes(item({ ...bare, title: "Ceramic mug for coffee lovers and tea fans alike", product_type: "Mugs", google_product_category: "2169" })),
+    ).not.toContain("missing_color");
+  });
+
+  it("treats the Google category as apparel even when the title doesn't say so", () => {
+    expect(codes(item({ title: "The Evening Collection by Mara, style 1042", product_type: "", gender: undefined }))).toContain("missing_gender");
+  });
+
+  it("blocks apparel without gender, age group, color or size where Google requires them", () => {
+    const bare = item({ color: undefined, size: undefined, gender: undefined, age_group: undefined });
+    const strict = checkItem(bare, { apparelRequired: true }).issues;
+    for (const code of ["missing_color", "missing_size", "missing_gender", "missing_age_group"]) {
+      expect(strict.find((i) => i.code === code)?.severity).toBe("error");
+    }
+    // Other countries: recommended only.
+    expect(checkItem(bare).issues.find((i) => i.code === "missing_gender")?.severity).toBe("warning");
+  });
+
+  it("rejects values Google doesn't accept", () => {
+    expect(codes(item({ gender: "women" }))).toContain("bad_gender");
+    expect(codes(item({ age_group: "teen" }))).toContain("bad_age_group");
+    expect(codes(item({ size: "S, M, L" }))).toContain("bad_size");
+    expect(codes(item({ color: "Red/White/Blue/Green" }))).toContain("bad_color");
+    expect(codes(item({ size_system: "IN" }))).toContain("bad_size_system");
+    expect(codes(item({ size_type: "petite,plus,tall" }))).toContain("bad_size_type");
+    expect(codes(item({ size_type: "oversize" }))).toContain("bad_size_type");
+    expect(codes(item({ size_system: "US", size_type: "petite,plus" }))).toEqual([]);
+  });
+
+  it("accepts identifier_exists = no instead of a GTIN or MPN", () => {
+    expect(codes(item({ gtin: undefined, mpn: undefined, identifier_exists: "no" }))).not.toContain("missing_identifier");
+    expect(codes(item({ identifier_exists: "no" }))).toContain("identifier_conflict");
+    expect(codes(item({ identifier_exists: "maybe" }))).toContain("bad_identifier_exists");
   });
 
   it("counts an item as ready from READY_SCORE", () => {

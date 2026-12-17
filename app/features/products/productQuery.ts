@@ -4,6 +4,15 @@ import type { CachedFeedItem } from "../../lib/feed/types";
 export type ItemStatus = "ready" | "attention" | "blocked" | "excluded";
 export type ProductView = "all" | ItemStatus;
 export type StockFilter = "any" | "in_stock" | "out_of_stock";
+/** Google's own status filter (needs Merchant Center); "missing" = not in Google yet. */
+export type GoogleFilter = "" | "approved" | "warnings" | "pending" | "disapproved" | "missing";
+export const GOOGLE_FILTERS: { value: Exclude<GoogleFilter, "">; label: string; tone: "success" | "warning" | "critical" | "info" | "neutral" }[] = [
+  { value: "approved", label: "Approved", tone: "success" },
+  { value: "warnings", label: "Approved with warnings", tone: "warning" },
+  { value: "pending", label: "Pending", tone: "info" },
+  { value: "disapproved", label: "Disapproved", tone: "critical" },
+  { value: "missing", label: "Not in Google yet", tone: "neutral" },
+];
 export type SortKey = "issues" | "score-desc" | "title-asc" | "title-desc" | "price-desc" | "price-asc";
 
 export const PAGE_SIZES = [25, 50, 100] as const;
@@ -15,6 +24,8 @@ export interface ProductQuery {
   /** Only items with this issue code (e.g. "missing_brand"). */
   issue: string;
   stock: StockFilter;
+  /** Google status filter (Merchant Center connected). */
+  google: GoogleFilter;
   sort: SortKey;
   page: number;
   pageSize: number;
@@ -57,6 +68,7 @@ export function parseProductQuery(params: URLSearchParams): ProductQuery {
     q: (params.get("q") ?? "").trim(),
     issue: /^[a-z_]{1,40}$/.test(params.get("issue") ?? "") ? (params.get("issue") as string) : "",
     stock: oneOf(params.get("stock"), ["any", "in_stock", "out_of_stock"], "any"),
+    google: oneOf(params.get("google"), ["", ...GOOGLE_FILTERS.map((g) => g.value)], ""),
     sort: oneOf(params.get("sort"), SORT_OPTIONS.map((o) => o.value), "issues"),
     page: Math.max(1, Math.floor(Number(params.get("page"))) || 1),
     pageSize: (PAGE_SIZES as readonly number[]).includes(pageSize) ? pageSize : DEFAULT_PAGE_SIZE,
@@ -68,6 +80,7 @@ export function toSearchParams(query: ProductQuery): URLSearchParams {
   const p = new URLSearchParams();
   if (query.view !== "all") p.set("view", query.view);
   if (query.q) p.set("q", query.q);
+  if (query.google) p.set("google", query.google);
   if (query.issue) p.set("issue", query.issue);
   if (query.stock !== "any") p.set("stock", query.stock);
   if (query.sort !== "issues") p.set("sort", query.sort);
@@ -116,7 +129,7 @@ const RECENT_PER_SNAPSHOT = 6;
 
 /** Count per view, filter, sort and page the snapshot. Runs on the server. */
 export function queryItems(items: CachedFeedItem[], query: ProductQuery) {
-  const key = [query.view, query.q, query.issue, query.stock, query.sort].join("\u0000");
+  const key = [query.view, query.q, query.issue, query.stock, query.google, query.sort].join("\u0000");
   let cache = recent.get(items);
   if (!cache) recent.set(items, (cache = new Map()));
   let filtered = cache.get(key);
@@ -141,6 +154,11 @@ export function queryItems(items: CachedFeedItem[], query: ProductQuery) {
   };
 }
 
+/** Every item that matches the query's view, search and filters (all pages). */
+export function filterItems(items: CachedFeedItem[], query: ProductQuery): CachedFeedItem[] {
+  return filterAndSort(items, query).inView;
+}
+
 function filterAndSort(items: CachedFeedItem[], query: ProductQuery): Filtered {
   const counts: Record<ProductView, number> = { all: 0, ready: 0, attention: 0, blocked: 0, excluded: 0 };
   const q = query.q.toLowerCase();
@@ -157,6 +175,7 @@ function filterAndSort(items: CachedFeedItem[], query: ProductQuery): Filtered {
     }
     if (query.stock !== "any" && item.availability !== query.stock) return false;
     if (query.issue && !item.issues.some((i) => i.code === query.issue)) return false;
+    if (query.google && (item.googleStatus ?? "missing") !== query.google) return false;
     return true;
   });
 

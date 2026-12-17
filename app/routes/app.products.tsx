@@ -17,6 +17,7 @@ import { authenticate } from "../shopify.server";
 import { publicOrigin } from "../lib/channels.server";
 import {
   getFeedSummary,
+  saveBulkEdits,
   setProductsExcluded,
   startSync,
   stopSync,
@@ -29,24 +30,60 @@ import {
 import { FirstSyncState, SyncBanner, useSyncPolling } from "../components/sync";
 import { ConnectGoogleModal } from "../components/ConnectGoogleModal";
 import { GOOGLE_CONNECT_ENABLED } from "../lib/flags";
+import {
+  GoogleError,
+  getGoogleConnection,
+  readGoogleStatuses,
+  syncGoogleStatuses,
+  type GoogleStatuses,
+} from "../lib/google.server";
+import type { CachedFeedItem } from "../lib/feed/types";
 import { timeAgo } from "../lib/format";
 import {
   GooglePerformanceCards,
   ProductIndexTable,
   ProductToolbar,
   ViewTabs,
+  filterItems,
   parseProductQuery,
   queryItems,
   toSearchParams,
   type ProductQuery,
   type SavedViewTab,
 } from "../features/products";
+import type { BulkEditChange } from "../features/products/BulkEditModal";
+
+/** Snapshot items with Google's status, cached per snapshot and statuses read (keeps paging fast). */
+const withGoogle = new WeakMap<CachedFeedItem[], { at: number; items: CachedFeedItem[] }>();
+function addGoogleStatus(items: CachedFeedItem[], statuses: GoogleStatuses, at: number) {
+  const hit = withGoogle.get(items);
+  if (hit && hit.at === at) return hit.items;
+  const out = items.map((i) => ({ ...i, googleStatus: statuses[i.googleId ?? i.id]?.status ?? "missing" }));
+  withGoogle.set(items, { at, items: out });
+  return out;
+}
+
+/** Feed items for the table: with Google statuses once the feed is in Merchant Center. */
+async function tableItems(shop: string) {
+  const [summary, google] = await Promise.all([
+    getFeedSummary(shop),
+    GOOGLE_CONNECT_ENABLED ? getGoogleConnection(shop).catch(() => null) : null,
+  ]);
+  const inGoogle = !!google?.merchantId && !!google.dataSourceName;
+  if (!inGoogle) return { summary, items: summary.compactItems, google: null };
+  const { statuses, at } = await readGoogleStatuses(shop);
+  return {
+    summary,
+    items: at ? addGoogleStatus(summary.compactItems, statuses, at.getTime()) : summary.compactItems,
+    google: { statusesAgo: at ? timeAgo(at) : null },
+  };
+}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const url = new URL(request.url);
-  const [summary, savedViews] = await Promise.all([
-    getFeedSummary(session.shop),
+  const [{ summary, items, google }, savedViews] = await Promise.all([
+    tableItems(session.shop),
     listSavedViews(session.shop),
   ]);
   const query = parseProductQuery(url.searchParams);
@@ -71,7 +108,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     currency: firstPrice.split(" ")[1] ?? null,
     feedUrl: `${publicOrigin(request)}/feeds/${summary.feed.token}.xml`,
     lastSynced: timeAgo(summary.feed.lastGeneratedAt),
-    ...queryItems(summary.compactItems, query),
+    google,
+    ...queryItems(items, query),
   };
 };
 
@@ -107,6 +145,35 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     };
   }
 
+  if (intent === "bulk_edit") {
+    let data: { itemIds?: unknown; allMatching?: unknown } & BulkEditChange;
+    try {
+      data = JSON.parse(String(form.get("data") ?? "{}"));
+    } catch {
+      return { ok: false, message: "Couldn't read the change" };
+    }
+    let ids: string[];
+    if (typeof data.allMatching === "string") {
+      // Every variant matching the table's filters, on all pages.
+      const { items } = await tableItems(session.shop);
+      ids = filterItems(items, parseProductQuery(new URLSearchParams(data.allMatching))).map((i) => i.id);
+    } else {
+      ids = Array.isArray(data.itemIds) ? data.itemIds.map(String) : [];
+    }
+    return saveBulkEdits(session.shop, ids, { set: data.set, clear: data.clear });
+  }
+
+  if (intent === "google_statuses") {
+    try {
+      const { count } = await syncGoogleStatuses(session.shop);
+      return { ok: true, message: `Google statuses updated for ${count.toLocaleString("en-US")} products` };
+    } catch (err) {
+      if (err instanceof GoogleError) return { ok: false, message: err.message };
+      console.error("[products] google statuses failed:", err);
+      return { ok: false, message: "Couldn't read statuses from Google. Try again." };
+    }
+  }
+
   if (intent === "save_view") {
     const result = await createSavedView(
       session.shop,
@@ -140,6 +207,7 @@ export default function ProductsPage() {
   useSyncPolling(d.syncing, d.syncError, d.syncStopped);
   const bulkPending =
     fetcher.state !== "idle" && (intent === "exclude" || intent === "include");
+  const bulkEditPending = fetcher.state !== "idle" && intent === "bulk_edit";
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.message) {
@@ -206,6 +274,23 @@ export default function ProductsPage() {
     fetcher.submit(form, { method: "post" });
   };
 
+  const bulkEdit = (
+    target: { itemIds: string[] } | { allMatching: true },
+    change: BulkEditChange,
+  ) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete("sv");
+    params.delete("page");
+    const data =
+      "allMatching" in target
+        ? { allMatching: params.toString(), ...change }
+        : { itemIds: target.itemIds, ...change };
+    fetcher.submit(
+      { intent: "bulk_edit", data: JSON.stringify(data) },
+      { method: "post" },
+    );
+  };
+
   return (
     <s-page heading="Products" inlineSize="large">
       <s-button
@@ -246,9 +331,12 @@ export default function ProductsPage() {
             currency={d.currency}
             lastSynced={d.lastSynced}
             syncing={d.syncing}
+            google={d.google}
+            syncingGoogle={fetcher.state !== "idle" && intent === "google_statuses"}
+            onSyncGoogle={() => fetcher.submit({ intent: "google_statuses" }, { method: "post" })}
           />
 
-          {GOOGLE_CONNECT_ENABLED && <GooglePerformanceCards />}
+          {GOOGLE_CONNECT_ENABLED && <GooglePerformanceCards connected={!!d.google} />}
 
           <ProductIndexTable
             rows={d.rows}
@@ -267,12 +355,17 @@ export default function ProductsPage() {
               })
             }
             onSetExcluded={setExcluded}
+            onBulkEdit={bulkEdit}
+            bulkEditPending={bulkEditPending}
             issueOptions={d.issueOptions}
             tabs={
               <ViewTabs
                 view={d.query.view}
                 counts={d.counts}
                 savedViews={d.savedViews}
+                googleConnected={!!d.google}
+                google={d.query.google}
+                onSelectGoogle={(google) => updateQuery({ google, page: 1 })}
                 activeSavedViewId={d.activeSavedViewId}
                 pending={viewPending}
                 onSelectView={(view) => updateQuery({ view, page: 1 })}

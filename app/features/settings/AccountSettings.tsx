@@ -1,5 +1,4 @@
-import { BrandButton, showModal } from "../../components/BrandButton";
-import { CONNECT_GOOGLE_MODAL_ID } from "../../components/ConnectGoogleModal";
+import { BrandButton } from "../../components/BrandButton";
 import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 import { Dropdown } from "../../components/Dropdown";
 import { SettingsCard } from "./SettingsCard";
@@ -30,22 +29,35 @@ export interface GoogleMerchantState {
     picture: string | null;
     merchantId: string | null;
     merchantName: string | null;
+    /** Our feed's data source in Merchant Center, once sent. */
+    dataSourceName: string | null;
+    /** Last time Google statuses were read, as "3 hours ago". */
+    statusesAgo: string | null;
   } | null;
   /** Merchant Center accounts, once loaded. */
   accounts: { id: string; name: string }[] | null;
-  pending: "google_connect" | "google_accounts" | "google_select" | "google_disconnect" | null;
+  pending:
+    | "google_connect"
+    | "google_accounts"
+    | "google_select"
+    | "google_disconnect"
+    | "google_feed_connect"
+    | "google_fetch"
+    | "google_feed_remove"
+    | "google_statuses"
+    | null;
   onConnect: () => void;
   onLoadAccounts: () => void;
   onSelect: (accountId: string) => void;
   onDisconnect: () => void;
+  /** Feed in Merchant Center: add it, fetch it now, remove it; read product statuses. */
+  onFeed: (intent: "google_feed_connect" | "google_fetch" | "google_feed_remove" | "google_statuses") => void;
 }
 
 export interface AccountSettingsProps {
   shop: AccountShop | null;
   feedUrl: string;
   google?: GoogleMerchantState | null;
-  /** Google Ads sign-in comes later. */
-  adsUser?: GoogleUser | null;
 }
 
 const initials = (name: string) =>
@@ -57,7 +69,7 @@ const initials = (name: string) =>
     .join("");
 
 /** Settings > Account: the store, Google accounts and the feed URL. */
-export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }: AccountSettingsProps) {
+export function AccountSettings({ shop, feedUrl, google = null }: AccountSettingsProps) {
   const conn = google?.connection ?? null;
   const merchantUser: GoogleUser | null = conn ? { name: conn.name, email: conn.email, photo: conn.picture ?? undefined } : null;
   return (
@@ -88,7 +100,7 @@ export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }
           icon="store-online"
           tone="info"
           heading="Google Merchant Center"
-          description="Where Google reviews your products. Connect to see approvals and issues here."
+          description="Sign in, choose your account and send your feed. Google then fetches it every day."
         >
           {google?.configured ? (
             <>
@@ -102,24 +114,14 @@ export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }
               {conn ? <MerchantAccountPicker google={google} /> : <AccountField label="Merchant Center account" connected={false} />}
             </>
           ) : (
-            <>
-              <GoogleAccountRow user={null} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
-              <AccountField label="Merchant Center account" connected={false} />
-            </>
+            <s-banner tone="warning" heading="Google sign-in is being set up">
+              Connecting Merchant Center isn&apos;t available on this server yet. Until then, add your feed by hand
+              with the URL below.
+            </s-banner>
           )}
-          <s-checkbox label="Copy shipping settings from Shopify" checked disabled={!conn?.merchantId} />
         </SettingsCard>
 
-        <SettingsCard
-          id="google-ads"
-          icon="chart-line"
-          tone="magic"
-          heading="Google Ads"
-          description="See clicks, cost and conversions from Shopping campaigns."
-        >
-          <GoogleAccountRow user={adsUser} onSignIn={() => showModal(CONNECT_GOOGLE_MODAL_ID)} />
-          <AccountField label="Google Ads account" connected={!!adsUser} />
-        </SettingsCard>
+        {google?.configured && conn?.merchantId && <FeedInGoogle google={google} />}
         </>
       )}
 
@@ -139,6 +141,91 @@ export function AccountSettings({ shop, feedUrl, google = null, adsUser = null }
         </s-stack>
       </SettingsCard>
     </div>
+  );
+}
+
+const REMOVE_FEED_MODAL_ID = "remove-google-feed-modal";
+
+/** Account chosen: send the feed to Merchant Center, fetch it now, read product statuses. */
+function FeedInGoogle({ google }: { google: GoogleMerchantState }) {
+  const conn = google.connection!;
+  const sent = !!conn.dataSourceName;
+  const busy = (intent: GoogleMerchantState["pending"]) => google.pending === intent;
+  return (
+    <SettingsCard
+      id="google-feed"
+      icon="upload"
+      tone="success"
+      heading="Your feed in Google"
+      description={
+        sent
+          ? "Google fetches your feed every day. Fetch now after big changes."
+          : "Add your feed to this Merchant Center account in one click. No copying URLs."
+      }
+      action={
+        sent ? (
+          <s-badge tone="success" icon="check">
+            In Merchant Center
+          </s-badge>
+        ) : (
+          <s-badge tone="warning">Not sent yet</s-badge>
+        )
+      }
+    >
+      {sent ? (
+        <>
+          <div className="fs-account-field">
+            <span className="fs-account-field__label">Product statuses from Google</span>
+            <span className="fs-account-field__value">
+              <s-icon type="check-circle" tone="neutral" size="small" />
+              {conn.statusesAgo ? `Updated ${conn.statusesAgo}` : "Not read yet"}
+            </span>
+          </div>
+          <s-stack direction="inline" gap="small">
+            <s-button variant="primary" icon="refresh" loading={busy("google_fetch")} onClick={() => google.onFeed("google_fetch")}>
+              Fetch now
+            </s-button>
+            <s-button icon="check-circle" loading={busy("google_statuses")} onClick={() => google.onFeed("google_statuses")}>
+              Update Google statuses
+            </s-button>
+            <s-button
+              variant="tertiary"
+              tone="critical"
+              loading={busy("google_feed_remove")}
+              commandFor={REMOVE_FEED_MODAL_ID}
+              command="--show"
+            >
+              Remove from Merchant Center
+            </s-button>
+          </s-stack>
+          <s-modal id={REMOVE_FEED_MODAL_ID} heading="Remove your feed from Merchant Center?">
+            <s-paragraph>
+              Google stops fetching your feed and removes these products from Merchant Center, so they stop showing on
+              Google. You can send the feed again any time.
+            </s-paragraph>
+            <s-button
+              slot="primary-action"
+              variant="primary"
+              tone="critical"
+              commandFor={REMOVE_FEED_MODAL_ID}
+              command="--hide"
+              onClick={() => google.onFeed("google_feed_remove")}
+            >
+              Remove feed
+            </s-button>
+            <s-button slot="secondary-actions" commandFor={REMOVE_FEED_MODAL_ID} command="--hide">
+              Cancel
+            </s-button>
+          </s-modal>
+        </>
+      ) : (
+        <s-stack direction="inline" gap="small">
+          <s-button variant="primary" icon="upload" loading={busy("google_feed_connect")} onClick={() => google.onFeed("google_feed_connect")}>
+            Send feed to Google
+          </s-button>
+        </s-stack>
+      )}
+    </SettingsCard>
   );
 }
 

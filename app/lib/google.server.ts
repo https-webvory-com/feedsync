@@ -1,5 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import db from "../db.server";
+import { gunzipJson, gzipJson } from "./gzip.server";
+import { statusOf, type ApiProduct, type GoogleStatuses } from "./google-status";
+
+export * from "./google-status";
 
 /**
  * Google sign-in (OAuth 2.0, web server flow) and Merchant API v1 for Settings > Account.
@@ -147,11 +151,14 @@ export async function finishGoogleSignIn(state: string, code: string) {
   await db.googleConnection.upsert({
     where: { shop: row.shop },
     create: { shop: row.shop, ...data },
-    update: { ...data, ...(keepAccount ? {} : { merchantId: null, merchantName: null }) },
+    update: { ...data, ...(keepAccount ? {} : FORGET_ACCOUNT) },
   });
   accessTokens.set(row.shop, { token: tokens.access_token, expires: Date.now() + tokens.expires_in * 1000 });
   return { shop: row.shop };
 }
+
+/** What is tied to one Merchant Center account: cleared when the account changes. */
+const FORGET_ACCOUNT = { merchantId: null, merchantName: null, dataSourceName: null, statusesGz: null, statusesAt: null };
 
 /** Sign out: revoke the token at Google (best effort) and forget it. */
 export async function disconnectGoogle(shop: string) {
@@ -170,7 +177,15 @@ export async function disconnectGoogle(shop: string) {
 export async function getGoogleConnection(shop: string) {
   return db.googleConnection.findUnique({
     where: { shop },
-    select: { email: true, name: true, picture: true, merchantId: true, merchantName: true },
+    select: {
+      email: true,
+      name: true,
+      picture: true,
+      merchantId: true,
+      merchantName: true,
+      dataSourceName: true,
+      statusesAt: true,
+    },
   });
 }
 
@@ -266,8 +281,281 @@ export async function selectMerchantAccount(shop: string, accountId: string) {
       throw retryErr;
     }
   }
+  const before = await db.googleConnection.findUnique({ where: { shop }, select: { merchantId: true } });
   await db.googleConnection.update({
     where: { shop },
-    data: { merchantId: account.accountId, merchantName: account.accountName || account.accountId },
+    data: {
+      ...(before?.merchantId === account.accountId ? {} : FORGET_ACCOUNT),
+      merchantId: account.accountId,
+      merchantName: account.accountName || account.accountId,
+    },
   });
 }
+
+async function merchantAccount(shop: string) {
+  const conn = await db.googleConnection.findUnique({ where: { shop }, select: { merchantId: true, dataSourceName: true } });
+  if (!conn) throw new GoogleError("not_connected", "Sign in with Google first.");
+  if (!conn.merchantId) throw new GoogleError("not_connected", "Choose a Merchant Center account first.");
+  return { merchantId: conn.merchantId, dataSourceName: conn.dataSourceName };
+}
+
+// ---------------------------------------------------------------------------
+// Feed in Merchant Center (Merchant API v1 data sources)
+// ---------------------------------------------------------------------------
+
+interface DataSource {
+  name: string;
+  displayName?: string;
+  fileInput?: { fetchSettings?: { fetchUri?: string; enabled?: boolean } };
+  primaryProductDataSource?: { feedLabel?: string; contentLanguage?: string; countries?: string[] };
+}
+
+export interface FeedTarget {
+  /** Public XML feed URL Google fetches. */
+  feedUrl: string;
+  /** Target countries (ISO 3166-1 alpha-2). The first one is the feed label. */
+  countries: string[];
+  /** ISO 639-1 content language. */
+  language: string;
+}
+
+/** Feed label: at most 20 characters, A-Z, 0-9 and dashes (Merchant API). */
+const feedLabelFor = (countries: string[]) => (countries[0] ?? "US").toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20) || "US";
+
+/**
+ * Adds our feed URL to the merchant's Merchant Center account as a primary product data source
+ * that Google fetches every day, then asks Google to fetch it now. Reuses a data source that
+ * already fetches this URL (so connecting twice never makes a duplicate).
+ */
+export async function connectFeed(shop: string, target: FeedTarget): Promise<{ created: boolean }> {
+  const { merchantId } = await merchantAccount(shop);
+  const parent = `accounts/${merchantId}`;
+
+  let existing: DataSource | undefined;
+  let pageToken: string | undefined;
+  do {
+    const query = new URLSearchParams({ pageSize: "1000", ...(pageToken ? { pageToken } : {}) });
+    const page = await merchantApi<{ dataSources?: DataSource[]; nextPageToken?: string }>(
+      shop,
+      `/datasources/v1/${parent}/dataSources?${query}`,
+    );
+    existing = page.dataSources?.find((d) => d.fileInput?.fetchSettings?.fetchUri === target.feedUrl);
+    pageToken = existing ? undefined : page.nextPageToken;
+  } while (pageToken);
+
+  let source = existing;
+  if (!source) {
+    source = await merchantApi<DataSource>(shop, `/datasources/v1/${parent}/dataSources`, {
+      method: "POST",
+      body: JSON.stringify({
+        displayName: "FeedSync",
+        primaryProductDataSource: {
+          feedLabel: feedLabelFor(target.countries),
+          contentLanguage: (target.language || "en").slice(0, 2).toLowerCase(),
+          ...(target.countries.length ? { countries: target.countries } : {}),
+        },
+        fileInput: {
+          fileName: "feedsync.xml",
+          fetchSettings: {
+            enabled: true,
+            frequency: "FREQUENCY_DAILY",
+            timeOfDay: { hours: 3 },
+            fetchUri: target.feedUrl,
+          },
+        },
+      }),
+    });
+  }
+  await db.googleConnection.update({ where: { shop }, data: { dataSourceName: source.name } });
+  await fetchFeedNow(shop).catch(() => undefined); // the daily schedule still runs if this fails
+  return { created: !existing };
+}
+
+/** Asks Google to fetch the feed right away (Google suggests at most about once a day). */
+export async function fetchFeedNow(shop: string) {
+  const { dataSourceName } = await merchantAccount(shop);
+  if (!dataSourceName) throw new GoogleError("api", "Send your feed to Merchant Center first.");
+  await merchantApi(shop, `/datasources/v1/${dataSourceName}:fetch`, { method: "POST", body: "{}" });
+}
+
+/** The feed got a new URL: point our data source at it (no-op when the feed isn't in Merchant Center). */
+export async function updateFeedUrl(shop: string, feedUrl: string) {
+  const conn = await db.googleConnection.findUnique({ where: { shop }, select: { dataSourceName: true } });
+  if (!conn?.dataSourceName) return;
+  await merchantApi(shop, `/datasources/v1/${conn.dataSourceName}?updateMask=fileInput.fetchSettings.fetchUri`, {
+    method: "PATCH",
+    body: JSON.stringify({ name: conn.dataSourceName, fileInput: { fetchSettings: { fetchUri: feedUrl } } }),
+  });
+}
+
+/** Stops Google fetching our feed: deletes our data source (its products leave Merchant Center). */
+export async function removeFeed(shop: string) {
+  const { dataSourceName } = await merchantAccount(shop);
+  if (dataSourceName) {
+    try {
+      await merchantApi(shop, `/datasources/v1/${dataSourceName}`, { method: "DELETE" });
+    } catch (err) {
+      // Already deleted in Merchant Center: forgetting it is all that's left.
+      if (!(err instanceof GoogleError && /not found/i.test(err.message))) throw err;
+    }
+  }
+  await db.googleConnection.update({ where: { shop }, data: { dataSourceName: null, statusesGz: null, statusesAt: null } });
+}
+
+// ---------------------------------------------------------------------------
+// Product statuses (Merchant API v1 products)
+// ---------------------------------------------------------------------------
+
+/** Most products read in one status sync. */
+const MAX_STATUS_PRODUCTS = 200_000;
+
+/** Reads every product's status from Merchant Center and stores it for the admin screens. */
+export async function syncGoogleStatuses(shop: string): Promise<{ count: number }> {
+  const { merchantId } = await merchantAccount(shop);
+  const statuses: GoogleStatuses = {};
+  let count = 0;
+  let pageToken: string | undefined;
+  do {
+    const query = new URLSearchParams({ pageSize: "1000", ...(pageToken ? { pageToken } : {}) });
+    const page = await merchantApi<{ products?: ApiProduct[]; nextPageToken?: string }>(
+      shop,
+      `/products/v1/accounts/${merchantId}/products?${query}`,
+    );
+    for (const p of page.products ?? []) {
+      if (!p.offerId) continue;
+      statuses[p.offerId] = statusOf(p.productStatus);
+      count++;
+    }
+    pageToken = page.nextPageToken;
+  } while (pageToken && count < MAX_STATUS_PRODUCTS);
+  await db.googleConnection.update({ where: { shop }, data: { statusesGz: gzipJson(statuses), statusesAt: new Date() } });
+  return { count };
+}
+
+/** Stored statuses (empty when never synced). */
+export async function readGoogleStatuses(shop: string): Promise<{ statuses: GoogleStatuses; at: Date | null }> {
+  const row = await db.googleConnection.findUnique({ where: { shop }, select: { statusesGz: true, statusesAt: true } });
+  return { statuses: gunzipJson<GoogleStatuses>(row?.statusesGz, {}), at: row?.statusesAt ?? null };
+}
+
+// ---------------------------------------------------------------------------
+// Performance (Merchant API v1 reports, product_performance_view)
+// ---------------------------------------------------------------------------
+
+export interface PerformanceTotals {
+  impressions: number;
+  clicks: number;
+  conversions: number;
+}
+
+export interface GooglePerformance {
+  days: number;
+  totals: PerformanceTotals;
+  previous: PerformanceTotals;
+  /** One point per day with data, oldest first ("YYYY-MM-DD"). */
+  daily: ({ date: string } & PerformanceTotals)[];
+  /** Products with the most clicks, then impressions. */
+  top: ({ offerId: string } & PerformanceTotals)[];
+}
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const zero = (): PerformanceTotals => ({ impressions: 0, clicks: 0, conversions: 0 });
+const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Number(v) || 0 : 0);
+
+interface PerfRow {
+  productPerformanceView?: {
+    offerId?: string;
+    date?: { year?: number; month?: number; day?: number };
+    impressions?: string | number;
+    clicks?: string | number;
+    conversions?: number;
+    customerCountryCode?: string;
+  };
+}
+
+async function report(shop: string, merchantId: string, query: string, max = 100_000): Promise<PerfRow[]> {
+  const rows: PerfRow[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await merchantApi<{ results?: PerfRow[]; nextPageToken?: string }>(
+      shop,
+      `/reports/v1/accounts/${merchantId}/reports:search`,
+      { method: "POST", body: JSON.stringify({ query, pageSize: 10_000, ...(pageToken ? { pageToken } : {}) }) },
+    );
+    rows.push(...(page.results ?? []));
+    pageToken = page.nextPageToken;
+  } while (pageToken && rows.length < max);
+  return rows;
+}
+
+const perfCache = new Map<string, { at: number; data: GooglePerformance }>();
+const PERF_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Impressions, clicks and conversions for the last `days` days (and the same span before, for the
+ * change), by day and for the top products. Cached for an hour per shop, period and country.
+ */
+export async function getGooglePerformance(shop: string, days: number, country?: string): Promise<GooglePerformance> {
+  const { merchantId } = await merchantAccount(shop);
+  const cc = country && /^[A-Z]{2}$/.test(country) ? country : undefined;
+  const key = `${shop}|${merchantId}|${days}|${cc ?? ""}`;
+  const hit = perfCache.get(key);
+  if (hit && Date.now() - hit.at < PERF_TTL_MS) return hit.data;
+
+  const end = new Date(Date.now() - 24 * 3600 * 1000); // yesterday: today's data is incomplete
+  const start = new Date(end.getTime() - (days - 1) * 24 * 3600 * 1000);
+  const prevEnd = new Date(start.getTime() - 24 * 3600 * 1000);
+  const prevStart = new Date(prevEnd.getTime() - (days - 1) * 24 * 3600 * 1000);
+  const where = (a: Date, b: Date) =>
+    `WHERE date BETWEEN '${isoDay(a)}' AND '${isoDay(b)}'${cc ? ` AND customer_country_code = '${cc}'` : ""}`;
+
+  const [dailyRows, prevRows, offerRows] = await Promise.all([
+    report(shop, merchantId, `SELECT date, impressions, clicks, conversions FROM product_performance_view ${where(start, end)}`),
+    report(shop, merchantId, `SELECT date, impressions, clicks, conversions FROM product_performance_view ${where(prevStart, prevEnd)}`),
+    report(shop, merchantId, `SELECT offer_id, impressions, clicks, conversions FROM product_performance_view ${where(start, end)}`),
+  ]);
+
+  const add = (t: PerformanceTotals, v: NonNullable<PerfRow["productPerformanceView"]>) => {
+    t.impressions += num(v.impressions);
+    t.clicks += num(v.clicks);
+    t.conversions += num(v.conversions);
+  };
+  const totals = zero();
+  const byDay = new Map<string, PerformanceTotals>();
+  for (const r of dailyRows) {
+    const v = r.productPerformanceView;
+    if (!v) continue;
+    add(totals, v);
+    const d = v.date;
+    if (!d?.year) continue;
+    const date = `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+    const t = byDay.get(date) ?? zero();
+    add(t, v);
+    byDay.set(date, t);
+  }
+  const previous = zero();
+  for (const r of prevRows) if (r.productPerformanceView) add(previous, r.productPerformanceView);
+  // Rows may come per offer or per offer and day: add them up per offer either way.
+  const byOffer = new Map<string, PerformanceTotals>();
+  for (const r of offerRows) {
+    const v = r.productPerformanceView;
+    if (!v?.offerId) continue;
+    const t = byOffer.get(v.offerId) ?? zero();
+    add(t, v);
+    byOffer.set(v.offerId, t);
+  }
+
+  const data: GooglePerformance = {
+    days,
+    totals,
+    previous,
+    daily: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, t]) => ({ date, ...t })),
+    top: [...byOffer.entries()]
+      .map(([offerId, t]) => ({ offerId, ...t }))
+      .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+      .slice(0, 50),
+  };
+  perfCache.set(key, { at: Date.now(), data });
+  return data;
+}
+

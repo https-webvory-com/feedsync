@@ -1,6 +1,7 @@
 import { DEFAULT_FEED_SETTINGS, type FeedSettings } from "./settings.js";
 import { productLink } from "./integrations.js";
 import { blockedCountries } from "./powertools.js";
+import { applyApparelDefaults } from "./apparel.js";
 import type { FeedContext, Filter, GoogleItem, ShopifyProduct, ShopifyVariant } from "./types.js";
 
 export function stripHtml(html = ""): string {
@@ -135,7 +136,8 @@ export function mapProduct(p: ShopifyProduct, ctx: FeedContext, filter: Filter =
     if (excludedCountries.length) item.shopping_ads_excluded_country = excludedCountries;
     // Variant values win over product values.
     for (const [k, val] of Object.entries({ ...p.metafields, ...v.metafields })) if (val) item[k] = val;
-    items.push(item);
+    // Clothing defaults fill only what Shopify and metafields left empty; rules run after and can change them.
+    items.push(applyApparelDefaults(item, settings.apparel));
   }
   return items;
 }

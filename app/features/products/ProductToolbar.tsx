@@ -6,12 +6,16 @@ export interface ProductToolbarProps {
   currency: string | null;
   lastSynced: string;
   syncing: boolean;
+  /** Set once the feed is in Merchant Center. */
+  google: { statusesAgo: string | null } | null;
+  syncingGoogle: boolean;
+  onSyncGoogle: () => void;
 }
 
 const MERCHANT_CENTER_DIAGNOSTICS = "https://merchants.google.com/mc/products/diagnostics";
 
 /** Market picker, Google sync shortcuts and when Shopify was last read. */
-export function ProductToolbar({ currency, lastSynced, syncing }: ProductToolbarProps) {
+export function ProductToolbar({ currency, lastSynced, syncing, google, syncingGoogle, onSyncGoogle }: ProductToolbarProps) {
   return (
     <s-grid gridTemplateColumns="minmax(180px, 260px) 1fr auto" gap="base" alignItems="center">
       <Dropdown
@@ -29,11 +33,21 @@ export function ProductToolbar({ currency, lastSynced, syncing }: ProductToolbar
         </s-text>
       </s-stack>
       <s-stack direction="inline" gap="small">
-        {GOOGLE_CONNECT_ENABLED && (
-          <s-button icon="refresh" commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
-            Sync Google statuses
-          </s-button>
-        )}
+        {GOOGLE_CONNECT_ENABLED &&
+          (google ? (
+            <s-button
+              icon="refresh"
+              loading={syncingGoogle}
+              onClick={onSyncGoogle}
+              accessibilityLabel={google.statusesAgo ? `Sync Google statuses, last ${google.statusesAgo}` : "Sync Google statuses"}
+            >
+              Sync Google statuses
+            </s-button>
+          ) : (
+            <s-button icon="link" commandFor={CONNECT_GOOGLE_MODAL_ID} command="--show">
+              Connect Google
+            </s-button>
+          ))}
         <s-button icon="external" href={MERCHANT_CENTER_DIAGNOSTICS} target="_blank">
           Merchant Center issues
         </s-button>

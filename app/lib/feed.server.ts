@@ -7,6 +7,13 @@ import {
   EDITABLE_FIELDS,
   type EditableField,
   checkItem,
+  requiresApparel,
+  GENDERS,
+  AGE_GROUPS,
+  SIZE_SYSTEMS,
+  SIZE_TYPES,
+  MAX_SIZE_TYPES,
+  sizeTypeList,
   applyRules,
   ruleMatches,
   googleXmlChunks,
@@ -272,13 +279,18 @@ async function generateFeed(admin: Admin, shop: string, signal: AbortSignal) {
     formatFeedIds(keptAt.map((i) => result.items[i]), settings.integrations, settings.targetCountries[0] ?? "US"),
     overrides,
   );
+  // Google reports statuses by the id it got; remember it where the ID format changed it.
+  feedItems.forEach((final, k) => {
+    const compact = compactItems[keptAt[k]];
+    if (final.id !== compact.id) compact.googleId = final.id;
+  });
   // Edited or imported values change what Google gets, so those variants are checked again on their
   // final values (a gender added by hand clears "missing gender").
   if (Object.keys(overrides).length) {
     feedItems.forEach((final, k) => {
       if (!overrides[final.id]) return;
       const compact = compactItems[keptAt[k]];
-      const { score, issues } = checkItem(final);
+      const { score, issues } = checkItem(final, { apparelRequired: requiresApparel(settings.targetCountries) });
       Object.assign(compact, {
         title: final.title,
         brand: final.brand,
@@ -1121,7 +1133,7 @@ export async function getProductDetail(admin: Admin, shop: string, productId: st
     variants: result.checked.map((c, i) => {
       const edited = overrides[final[i].id] ?? {};
       // Edited values change what Google gets, so check the final values (same as a sync does).
-      const check = Object.keys(edited).length ? checkItem(final[i]) : c;
+      const check = Object.keys(edited).length ? checkItem(final[i], { apparelRequired: requiresApparel(settings.targetCountries) }) : c;
       return {
         variantId: c.item.id,
         item: final[i],
@@ -1263,9 +1275,11 @@ export async function updateOnboarding(shop: string, change: { step?: string; do
 
 
 const FIELD_MAX: Partial<Record<EditableField, number>> = { title: 150, description: 5000 };
-const ALLOWED: Partial<Record<EditableField, string[]>> = {
-  gender: ["male", "female", "unisex"],
-  age_group: ["newborn", "infant", "toddler", "kids", "adult"],
+const ALLOWED: Partial<Record<EditableField, readonly string[]>> = {
+  gender: GENDERS,
+  age_group: AGE_GROUPS,
+  size_system: SIZE_SYSTEMS,
+  identifier_exists: ["yes", "no"],
   condition: ["new", "refurbished", "used"],
 };
 
@@ -1273,23 +1287,34 @@ const ALLOWED: Partial<Record<EditableField, string[]>> = {
  * Saves hand edits for some feed items: `set` values win over Shopify, rules and metafields; `clear`
  * fields go back to them. Items are the feed item IDs shown on the product page. Rebuilds the feed.
  */
-export async function saveProductEdits(shop: string, input: unknown): Promise<{ ok: boolean; message: string }> {
-  const raw = (input && typeof input === "object" ? input : {}) as { itemIds?: unknown; set?: unknown; clear?: unknown };
-  const itemIds = Array.isArray(raw.itemIds) ? raw.itemIds.map(String).filter((id) => id && id.length <= 120).slice(0, 100) : [];
-  if (!itemIds.length) return { ok: false, message: "Pick a variant to edit" };
+type EditSet = Partial<Record<EditableField, string>>;
 
-  const set: Partial<Record<EditableField, string>> = {};
+/** Validates "set" and "clear" from the client. Shared by Edit for Google and bulk edit. */
+function parseEdits(raw: { set?: unknown; clear?: unknown }): { ok: true; set: EditSet; clear: EditableField[] } | { ok: false; message: string } {
+  const set: EditSet = {};
   for (const [k, v] of Object.entries((raw.set && typeof raw.set === "object" ? raw.set : {}) as Record<string, unknown>)) {
     if (!(EDITABLE_FIELDS as readonly string[]).includes(k) || typeof v !== "string") continue;
     const field = k as EditableField;
-    const value = v.trim().replace(/\s+/g, field === "description" ? " " : " ").slice(0, FIELD_MAX[field] ?? 500);
+    const value = v.trim().replace(/\s+/g, " ").slice(0, FIELD_MAX[field] ?? 500);
     if (!value) continue;
-    if (ALLOWED[field] && !ALLOWED[field]!.includes(value)) return { ok: false, message: `Pick a valid ${field.replace("_", " ")}` };
+    if (ALLOWED[field] && !ALLOWED[field]!.includes(value)) return { ok: false, message: `Pick a valid ${field.replaceAll("_", " ")}` };
+    if (field === "size_type") {
+      const types = sizeTypeList(value.toLowerCase());
+      if (types.length > MAX_SIZE_TYPES || types.some((t) => !(SIZE_TYPES as readonly string[]).includes(t))) {
+        return { ok: false, message: "Size type: up to two of regular, petite, plus, tall, big, maternity" };
+      }
+      set[field] = types.join(",");
+      continue;
+    }
     set[field] = value;
   }
   const clear = Array.isArray(raw.clear) ? raw.clear.filter((f): f is EditableField => (EDITABLE_FIELDS as readonly string[]).includes(String(f))) : [];
   if (!Object.keys(set).length && !clear.length) return { ok: false, message: "Nothing changed" };
+  return { ok: true, set, clear };
+}
 
+/** Writes the edits into the stored overrides of these items, then rebuilds the feed in the background. */
+async function writeEdits(shop: string, itemIds: string[], set: EditSet, clear: EditableField[]): Promise<{ paused: boolean }> {
   const feed = await getOrCreateFeed(shop);
   const overrides = await readOverrides(feed.id);
   for (const id of itemIds) {
@@ -1302,5 +1327,45 @@ export async function saveProductEdits(shop: string, input: unknown): Promise<{ 
   // The stored feed keeps serving while the new one is built in the background.
   await db.feed.update({ where: { id: feed.id }, data: { overridesGz: gzipJson(overrides) }, select: { id: true } });
   startSync(shop);
-  return { ok: true, message: paused ? "Saved. Your feed is paused, so Google gets it after you resume." : "Saved. Google gets it with the next feed update." };
+  return { paused };
+}
+
+const savedMessage = (paused: boolean, lead = "Saved.") =>
+  paused ? `${lead} Your feed is paused, so Google gets it after you resume.` : `${lead} Google gets it with the next feed update.`;
+
+export async function saveProductEdits(shop: string, input: unknown): Promise<{ ok: boolean; message: string }> {
+  const raw = (input && typeof input === "object" ? input : {}) as { itemIds?: unknown; set?: unknown; clear?: unknown };
+  const itemIds = Array.isArray(raw.itemIds) ? raw.itemIds.map(String).filter((id) => id && id.length <= 120).slice(0, 100) : [];
+  if (!itemIds.length) return { ok: false, message: "Pick a variant to edit" };
+  const edits = parseEdits(raw);
+  if (!edits.ok) return edits;
+  const { paused } = await writeEdits(shop, itemIds, edits.set, edits.clear);
+  return { ok: true, message: savedMessage(paused) };
+}
+
+/** Most variants one bulk edit may change. */
+export const MAX_BULK_ITEMS = 50_000;
+
+/**
+ * Products > select > Edit for Google: the same values on many variants at once. Only variants
+ * that are in the stored feed are changed.
+ */
+export async function saveBulkEdits(
+  shop: string,
+  ids: string[],
+  input: unknown,
+): Promise<{ ok: boolean; message: string }> {
+  const raw = (input && typeof input === "object" ? input : {}) as { set?: unknown; clear?: unknown };
+  const edits = parseEdits(raw);
+  if (!edits.ok) return edits;
+
+  const summary = await getFeedSummary(shop);
+  const known = new Set(summary.compactItems.map((i) => i.id));
+  const itemIds = [...new Set(ids.map(String))].filter((id) => known.has(id));
+  if (!itemIds.length) return { ok: false, message: "No products selected" };
+  if (itemIds.length > MAX_BULK_ITEMS) return { ok: false, message: `Edit up to ${MAX_BULK_ITEMS.toLocaleString("en-US")} variants at a time` };
+
+  const { paused } = await writeEdits(shop, itemIds, edits.set, edits.clear);
+  const n = itemIds.length.toLocaleString("en-US");
+  return { ok: true, message: savedMessage(paused, `${n} ${itemIds.length === 1 ? "variant" : "variants"} updated.`) };
 }
