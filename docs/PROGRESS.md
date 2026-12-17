@@ -1123,3 +1123,12 @@ Owner: price a bit under Nabu (new app, trust), a pricing page, features by plan
   Merchant Center account registers the Cloud project (`registerGcp`).
 - Unconfirmed in Google's docs, watch on first live run: MCQL `customer_country_code` (country filter) and whether
   `fileName` is needed for fetch data sources (we send "feedsync.xml").
+
+## 65. Google first connection: Merchant Center ID field (2026-12-17)
+- 926dd92 went live by a manual server deploy (`git pull && bash scripts/deploy.sh`); GitHub's deploy job times
+  out on SSH (Hostinger firewall or `SERVER_HOST` secret to check).
+- Live test: Google sign-in works (test user added). "Choose account" failed: Google can't list accounts until the
+  Cloud project is registered with a Merchant Center account. Now the app asks for the Merchant Center ID instead;
+  choosing it calls `registerGcp` (with the signed-in email as `developerEmail`) and retries. Registration is
+  matched on the error text, not only status 401.
+- Verified: 222 tests, typecheck, lint, build.

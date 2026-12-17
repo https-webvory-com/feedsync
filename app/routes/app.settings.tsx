@@ -329,6 +329,8 @@ type ActionResult = {
   blocklistSources?: BlocklistSources;
   googleUrl?: string;
   merchantAccounts?: MerchantAccount[];
+  /** Google can't list accounts until FeedSync is registered: ask for the Merchant Center ID. */
+  needsMerchantId?: boolean;
 };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
@@ -342,7 +344,13 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
       return { ok: true, googleUrl: await startGoogleSignIn(session.shop) };
     }
     if (intent === "google_accounts") {
-      const merchantAccounts = await listMerchantAccounts(session.shop);
+      // Before FeedSync's Google Cloud project is registered with Merchant API, Google can't list
+      // accounts; the user types the Merchant Center ID and choosing it registers the project.
+      const merchantAccounts = await listMerchantAccounts(session.shop).catch((err: unknown) => {
+        if (err instanceof GoogleError && err.code === "not_registered") return null;
+        throw err;
+      });
+      if (!merchantAccounts) return { ok: true, merchantAccounts: [], needsMerchantId: true };
       return merchantAccounts.length
         ? { ok: true, merchantAccounts }
         : { ok: false, merchantAccounts, message: "This Google account has no Merchant Center account yet." };
@@ -534,10 +542,14 @@ export default function SettingsPage() {
   const googleIntent = google.state !== "idle" ? String(google.formData?.get("intent")) : null;
   const googlePopup = useRef<Window | null>(null);
   const [merchantAccounts, setMerchantAccounts] = useState<MerchantAccount[] | null>(null);
+  const [needsMerchantId, setNeedsMerchantId] = useState(false);
   const [googleSeen, setGoogleSeen] = useState<ActionResult | undefined>(undefined);
   if (google.state === "idle" && google.data && google.data !== googleSeen) {
     setGoogleSeen(google.data);
-    if (google.data.merchantAccounts) setMerchantAccounts(google.data.merchantAccounts);
+    if (google.data.merchantAccounts) {
+      setMerchantAccounts(google.data.merchantAccounts);
+      setNeedsMerchantId(Boolean(google.data.needsMerchantId));
+    }
   }
   const connectGoogle = () => {
     const popup = window.open("", "feedsync-google", "popup,width=520,height=680");
@@ -1036,6 +1048,7 @@ export default function SettingsPage() {
                       configured: d.google.configured,
                       connection: d.google.connection,
                       accounts: merchantAccounts,
+                      needsMerchantId,
                       pending:
                         googleIntent === "google_connect" || googleIntent === "google_accounts"
                           ? googleIntent

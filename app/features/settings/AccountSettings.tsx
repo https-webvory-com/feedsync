@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { BrandButton } from "../../components/BrandButton";
 import { GOOGLE_CONNECT_ENABLED } from "../../lib/flags";
 import { Dropdown } from "../../components/Dropdown";
@@ -36,6 +37,8 @@ export interface GoogleMerchantState {
   } | null;
   /** Merchant Center accounts, once loaded. */
   accounts: { id: string; name: string }[] | null;
+  /** Google can't list accounts yet (FeedSync isn't registered with Merchant API): type the ID. */
+  needsMerchantId?: boolean;
   pending:
     | "google_connect"
     | "google_accounts"
@@ -290,6 +293,7 @@ function MerchantAccountPicker({ google }: { google: GoogleMerchantState }) {
       </div>
     );
   }
+  if (google.needsMerchantId) return <MerchantIdField google={google} />;
   if (google.accounts.length === 0) {
     return (
       <s-banner tone="warning" heading="No Merchant Center account">
@@ -308,6 +312,35 @@ function MerchantAccountPicker({ google }: { google: GoogleMerchantState }) {
       options={google.accounts.map((a) => ({ value: a.id, label: a.name, hint: `ID ${a.id}` }))}
       onChange={google.onSelect}
     />
+  );
+}
+
+/** First connection: Google can't list accounts until FeedSync is registered with this one. */
+function MerchantIdField({ google }: { google: GoogleMerchantState }) {
+  const [id, setId] = useState("");
+  const clean = id.replace(/\D/g, "");
+  return (
+    <div className="fs-account-field">
+      <s-stack direction="inline" gap="small" alignItems="end">
+        <s-text-field
+          label="Merchant Center ID"
+          placeholder="e.g. 123456789"
+          value={id}
+          onInput={(e) => setId(e.currentTarget.value)}
+        />
+        <s-button
+          variant="primary"
+          disabled={!clean}
+          loading={google.pending === "google_select"}
+          onClick={() => google.onSelect(clean)}
+        >
+          Use this account
+        </s-button>
+      </s-stack>
+      <s-text tone="neutral">
+        Find it at the top right of Merchant Center. You need to be an admin of it.
+      </s-text>
+    </div>
   );
 }
 

@@ -224,7 +224,7 @@ async function merchantApi<T>(shop: string, path: string, init: RequestInit = {}
   if (!res.ok) {
     const message = json.error?.message ?? `Merchant API error (${res.status})`;
     // The Google Cloud project must be registered with a Merchant Center account once.
-    if (res.status === 401 && /not registered/i.test(message)) throw new GoogleError("not_registered", message);
+    if (/not registered/i.test(message)) throw new GoogleError("not_registered", message);
     throw new GoogleError("api", message);
   }
   return json;
@@ -268,9 +268,10 @@ export async function selectMerchantAccount(shop: string, accountId: string) {
     account = await read();
   } catch (err) {
     if (!(err instanceof GoogleError && err.code === "not_registered")) throw err;
+    const conn = await db.googleConnection.findUnique({ where: { shop }, select: { email: true } });
     await merchantApi(shop, `/accounts/v1/accounts/${accountId}/developerRegistration:registerGcp`, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify(conn?.email ? { developerEmail: conn.email } : {}),
     });
     try {
       account = await read();
