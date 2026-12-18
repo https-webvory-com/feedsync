@@ -64,7 +64,7 @@ jobs:
 
     steps:
       - name: Deploy to production server
-        uses: appleboy/ssh-action@v1.2.2
+        uses: appleboy/ssh-action@v1.2.5
         env:
           VERIFIED_COMMIT: ${{ github.sha }}
           RESTART_CMD: ${{ secrets.SERVER_RESTART_CMD }}
