@@ -42,7 +42,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://feedsync:feedsync@localhost:5432/feedsync
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
